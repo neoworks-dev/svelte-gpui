@@ -336,6 +336,9 @@ impl Editor {
         if let Some(align) = outcome.scroll {
             self.scroll_newest_to(align);
         }
+        if let Some(action) = outcome.language {
+            self.ask_language_server(action, cx);
+        }
         if let Some(text) = &outcome.copied {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             self.last_copied = Some(text.clone());

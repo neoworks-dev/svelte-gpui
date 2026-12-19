@@ -329,7 +329,6 @@ fn insert_keys() {
     check("¦ab", "2ox<Esc>", "ab\nx\nx", (2, 0));
     check("¦ab", "ixy<BS><Esc>", "xab", (0, 0));
     check("¦ab", "i<CR><Esc>", "\nab", (1, 0));
-    check("¦a", "gIx<Esc>", "xa", (0, 0));
 }
 
 #[test]
@@ -660,6 +659,23 @@ fn zz_asks_the_view_to_scroll() {
     let mut vim = Vim::new("¦abc");
     let commands: Vec<Command> = key_list("zz").iter().flat_map(|key| vim.layer.translate(key, &CONTEXT)).collect();
     assert!(commands.contains(&Command::ScrollTo { align: ScrollAlign::Center }));
+}
+
+#[test]
+fn gd_gr_and_gi_ask_the_language_server_and_leave_the_text_alone() {
+    use crate::vim::types::LanguageAction;
+    for (typed, action) in
+        [("gd", LanguageAction::Definition), ("gr", LanguageAction::References), ("gI", LanguageAction::Implementation)]
+    {
+        let mut vim = Vim::new("ab¦c");
+        let commands: Vec<Command> =
+            key_list(typed).iter().flat_map(|key| vim.layer.translate(key, &CONTEXT)).collect();
+        assert_eq!(commands.last(), Some(&Command::Language { action }), "{typed}");
+        let outcome = vim.state.apply(&Command::Language { action });
+        assert_eq!(outcome.language, Some(action), "{typed}");
+        assert_eq!(vim.text(), "abc", "{typed}");
+        assert_eq!(vim.mode(), "NORMAL", "{typed}");
+    }
 }
 
 #[test]

@@ -9,7 +9,8 @@ use crate::decorations::Decoration;
 use crate::indent::IndentStyle;
 use crate::movement::Motion;
 use crate::vim::types::{
-    AppRequest, BlockExit, LineRange, Operator, ScrollAlign, SearchRequest, SelectionKind, Target, TextObject,
+    AppRequest, BlockExit, LanguageAction, LineRange, Operator, ScrollAlign, SearchRequest, SelectionKind, Target,
+    TextObject,
 };
 
 /// One thing the editor can be told to do. On the wire it is a JSON object whose `type` names
@@ -215,6 +216,8 @@ pub enum Command {
     GroupUndo { open: bool },
     /// Scrolls the view so the newest cursor's line is at the top, middle or bottom.
     ScrollTo { align: ScrollAlign },
+    /// Asks the language server about the symbol at the newest cursor, such as where it is defined.
+    Language { action: LanguageAction },
     /// `Ctrl-V`: starts a visual block at the cursor, or at the ends of the selection.
     BlockStart,
     /// Moves the visual block's moving corner as a motion would move a cursor.
@@ -314,6 +317,7 @@ impl Command {
             | Command::ClampCursors
             | Command::GroupUndo { .. }
             | Command::ScrollTo { .. }
+            | Command::Language { .. }
             | Command::ScrollView { .. }
             | Command::ClearSearchHighlight
             | Command::BlockStart
@@ -357,6 +361,7 @@ impl Command {
                 | Command::ClampCursors
                 | Command::GroupUndo { .. }
                 | Command::ScrollTo { .. }
+                | Command::Language { .. }
                 | Command::ScrollView { .. }
                 | Command::ClearSearchHighlight
                 | Command::BlockStart
@@ -396,6 +401,8 @@ pub struct Outcome {
     pub decorations_changed: bool,
     /// Where the view should scroll the newest cursor's line to.
     pub scroll: Option<ScrollAlign>,
+    /// What the view should ask the language server about the symbol at the newest cursor.
+    pub language: Option<LanguageAction>,
     /// How many rows the view should scroll down, or up when negative.
     pub scroll_rows: Option<isize>,
     /// The command a jump runs once a place is chosen, as the command made the view start one.

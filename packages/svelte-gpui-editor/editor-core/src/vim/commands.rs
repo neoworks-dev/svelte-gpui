@@ -64,6 +64,7 @@ impl EditorState {
                 Outcome::default()
             }
             Command::ScrollTo { align } => Outcome { scroll: Some(*align), ..Outcome::default() },
+            Command::Language { action } => Outcome { language: Some(*action), ..Outcome::default() },
             Command::BlockStart => self.block_start(),
             Command::BlockMove { motion, count } => self.block_move(*motion, *count),
             Command::BlockSwap => self.block_swap(),
