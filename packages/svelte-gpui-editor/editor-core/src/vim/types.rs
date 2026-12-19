@@ -112,6 +112,18 @@ pub enum ScrollAlign {
     Bottom,
 }
 
+/// A question to the language server about the symbol at the cursor, which the view asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageAction {
+    /// `gd`.
+    Definition,
+    /// `gr`.
+    References,
+    /// `gI`.
+    Implementation,
+}
+
 /// Something an ex command asks of the app around the editor, which the editor cannot do alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
