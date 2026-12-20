@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use gpui::{Context, MouseButton, MouseMoveEvent, Pixels, Point, Window};
 
 use super::Workbench;
-use crate::render::{Spot, TextSelection, Unit, changed, compare, forget, parts, resolve, unit_at};
+use crate::render::{Piece, Spot, TextSelection, Unit, changed, compare, forget, join_pieces, parts, resolve, unit_at};
 use crate::tree::{NodeId, ROOT};
 
 /// What the press that is going on has done so far.
@@ -187,14 +187,19 @@ impl Workbench {
         let selection = selection.as_ref()?;
         let tree = self.svelte.tree.borrow();
         let texts = self.interaction.texts.borrow();
-        let pieces: Vec<String> = selection
+        let bounds = self.interaction.bounds.borrow();
+        let pieces: Vec<Piece> = selection
             .parts
             .iter()
             .filter(|(id, _)| tree.nodes.contains_key(id))
-            .filter_map(|(id, range)| texts.get(id).map(|paragraph| paragraph.copy(range.clone())))
-            .filter(|piece| !piece.is_empty())
+            .filter_map(|(id, range)| {
+                let text = texts.get(id)?.copy(range.clone());
+                let rows = bounds.get(id).map(|area| (f32::from(area.top()), f32::from(area.bottom())));
+                Some(Piece { text, rows })
+            })
+            .filter(|piece| !piece.text.is_empty())
             .collect();
-        (!pieces.is_empty()).then(|| pieces.join("\n"))
+        (!pieces.is_empty()).then(|| join_pieces(&pieces))
     }
 
     /// Paragraphs were removed from the tree: forget their layouts, and drop the selection if one of its

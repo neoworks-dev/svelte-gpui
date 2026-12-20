@@ -227,6 +227,37 @@ pub fn parts(
     out
 }
 
+/// One selected paragraph's copied text, and the vertical stretch of the window it was drawn over.
+pub struct Piece {
+    pub text: String,
+    /// Its top and bottom, when it was measured.
+    pub rows: Option<(f32, f32)>,
+}
+
+/// Joins the copied paragraphs: with a line break, except those drawn on one row of the window, which a
+/// list's marker and its item are, and which take a space.
+pub fn join_pieces(pieces: &[Piece]) -> String {
+    let mut out = String::new();
+    let mut before: Option<&Piece> = None;
+    for piece in pieces {
+        if let Some(previous) = before {
+            out.push(if on_one_row(previous.rows, piece.rows) { ' ' } else { '\n' });
+        }
+        out.push_str(&piece.text);
+        before = Some(piece);
+    }
+    out
+}
+
+/// Whether two stretches, each a top and a bottom, overlap by more than half of the shorter.
+fn on_one_row(a: Option<(f32, f32)>, b: Option<(f32, f32)>) -> bool {
+    let (Some((a_top, a_bottom)), Some((b_top, b_bottom))) = (a, b) else {
+        return false;
+    };
+    let overlap = a_bottom.min(b_bottom) - a_top.max(b_top);
+    overlap > (a_bottom - a_top).min(b_bottom - b_top) / 2.0
+}
+
 /// Forgets paragraphs that were removed, and drops the selection when one of its ends was in one.
 /// Whether the selection was dropped.
 pub fn forget(texts: &mut HashMap<NodeId, Selectable>, selection: &mut Option<TextSelection>, gone: &[NodeId]) -> bool {
@@ -408,6 +439,20 @@ mod tests {
         root.selectable = true;
         let off = Style { selectable: Some(false), ..Style::default() };
         assert!(!root.under(&off).selectable);
+    }
+
+    #[test]
+    fn paragraphs_copy_on_lines_of_their_own_unless_they_share_a_row() {
+        let piece = |text: &str, rows: Option<(f32, f32)>| Piece { text: text.to_string(), rows };
+        let copied = join_pieces(&[
+            piece("Intro", Some((0.0, 20.0))),
+            piece("•", Some((30.0, 50.0))),
+            piece("First item", Some((31.0, 49.0))),
+            piece("Second item", Some((60.0, 80.0))),
+            piece("Unmeasured", None),
+        ]);
+        assert_eq!(copied, "Intro\n• First item\nSecond item\nUnmeasured");
+        assert_eq!(join_pieces(&[]), "");
     }
 
     #[test]

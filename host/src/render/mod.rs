@@ -57,7 +57,9 @@ pub use roots::ViewRoots;
 use rows::RowPlan;
 use scaled::scaled;
 use scroller::{Extent, Scroller, SharedScroller};
-pub use select::{Selectable, Spot, TextSelection, Unit, changed, compare, forget, parts, resolve, unit_at};
+pub use select::{
+    Piece, Selectable, Spot, TextSelection, Unit, changed, compare, forget, join_pieces, parts, resolve, unit_at,
+};
 pub use text::Inherited;
 use text::{DEFAULT_FONT_SIZE, DEFAULT_TEXT, collapse, text_box, transform, zoom_text};
 
