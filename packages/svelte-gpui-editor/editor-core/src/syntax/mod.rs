@@ -60,6 +60,17 @@ pub fn highlight_snippet(text: &str, language: &str) -> Option<Vec<Vec<Highlight
     Some(syntax.highlights(&buffer, 0..line_count))
 }
 
+/// The highlight runs of each line of the text of a file, in the language its path names by an
+/// extension or a file name, such as the lines a list of references shows. None when the path
+/// is not a language.
+pub fn highlight_file_text(text: &str, path: &std::path::Path) -> Option<Vec<Vec<HighlightSpan>>> {
+    let mut buffer = Buffer::from_text_named(text, path);
+    let syntax = Syntax::new(&mut buffer);
+    syntax.language_name()?;
+    let line_count = buffer.rope().len_lines();
+    Some(syntax.highlights(&buffer, 0..line_count))
+}
+
 impl Syntax {
     /// Parses a buffer in the language its file name says, or builds a syntax with nothing in
     /// it when the language is not known. Changes the buffer already holds are folded in.

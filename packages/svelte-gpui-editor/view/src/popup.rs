@@ -16,7 +16,7 @@ use super::element::{FONT_FAMILY, Layout, cursor_bounds, measure_text_width};
 use super::hover::Hover;
 use super::language::severity_of;
 use super::theme::{EditorTheme, HighlightStyle, mix};
-use editor_core::syntax::highlight_snippet;
+use editor_core::syntax::{HighlightSpan, highlight_snippet};
 use lsp_client::protocol::Severity;
 use std::ops::Range;
 use svelte_gpui::gpui::HighlightStyle as TextHighlight;
@@ -455,17 +455,30 @@ fn code_highlights(text: &str, language: &str, theme: &EditorTheme) -> Vec<(Rang
     let mut highlights = Vec::new();
     let mut line_start = 0;
     for (line, spans) in text.split('\n').zip(lines) {
-        for span in spans {
-            let Some(style) = theme.style_of(span.id) else {
-                continue;
-            };
-            let start = line_start + byte_of_column(line, span.start_column);
-            let end = line_start + byte_of_column(line, span.end_column);
-            if end > start {
-                highlights.push((start..end, text_highlight(style)));
-            }
+        for (range, style) in line_highlights(line, &spans, theme) {
+            highlights.push((line_start + range.start..line_start + range.end, style));
         }
         line_start += line.len() + 1;
+    }
+    highlights
+}
+
+/// The theme's syntax colours over one line, as byte ranges of that line.
+pub(super) fn line_highlights(
+    line: &str,
+    spans: &[HighlightSpan],
+    theme: &EditorTheme,
+) -> Vec<(Range<usize>, TextHighlight)> {
+    let mut highlights = Vec::new();
+    for span in spans {
+        let Some(style) = theme.style_of(span.id) else {
+            continue;
+        };
+        let start = byte_of_column(line, span.start_column);
+        let end = byte_of_column(line, span.end_column);
+        if end > start {
+            highlights.push((start..end, text_highlight(style)));
+        }
     }
     highlights
 }
