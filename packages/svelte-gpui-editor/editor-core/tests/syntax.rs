@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use editor_core::syntax::{all_languages, language_for_name, language_for_path};
+use editor_core::syntax::{all_languages, highlight_snippet, language_for_name, language_for_path};
 use editor_core::{Buffer, Command, EditorState, Motion, Position};
 
 /// A state over text that is named like a file, so its language is the file's.
@@ -153,6 +153,23 @@ fn typescript_gets_javascript_and_type_highlights() {
     assert!(has(&state, 0, "\"x\"", "string"));
     assert!(has(&state, 0, "string", "type.builtin"));
     assert!(has(&state, 1, "interface", "keyword"));
+}
+
+#[test]
+fn a_snippet_is_highlighted_in_the_language_its_fence_names() {
+    let text = "const name: string\nfunction size(box: Box): number";
+    let lines = highlight_snippet(text, "ts").expect("ts names TypeScript");
+    let name_of = |row: usize, piece: &str| -> Option<&'static str> {
+        let line: Vec<char> = text.split('\n').nth(row)?.chars().collect();
+        let span = lines[row]
+            .iter()
+            .find(|span| line[span.start_column..span.end_column].iter().collect::<String>() == piece)?;
+        Some(span.id.name())
+    };
+    assert_eq!(name_of(0, "string"), Some("type.builtin"));
+    assert_eq!(name_of(1, "Box"), Some("type"));
+    assert_eq!(name_of(1, "number"), Some("type.builtin"));
+    assert!(highlight_snippet(text, "no-such-language").is_none());
 }
 
 #[test]

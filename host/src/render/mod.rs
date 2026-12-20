@@ -11,6 +11,7 @@ mod element;
 mod events;
 mod field;
 mod file_drop;
+mod glide;
 mod inline;
 mod media;
 mod motion;
@@ -18,6 +19,10 @@ mod overlay;
 mod press;
 mod primitive;
 mod roots;
+mod rows;
+mod scaled;
+mod scrollbar;
+mod scroller;
 mod select;
 mod text;
 
@@ -49,6 +54,9 @@ use press::{captured_pointer, press_ends_focus};
 use primitive::compute;
 pub use primitive::{Computed, Primitive, primitive_of};
 pub use roots::ViewRoots;
+use rows::RowPlan;
+use scaled::scaled;
+use scroller::{Extent, Scroller, SharedScroller};
 pub use select::{Selectable, Spot, TextSelection, Unit, changed, compare, forget, parts, resolve, unit_at};
 pub use text::Inherited;
 use text::{DEFAULT_FONT_SIZE, DEFAULT_TEXT, collapse, text_box, transform, zoom_text};
@@ -61,6 +69,8 @@ pub struct Interaction {
     pub scroll: RefCell<HashMap<NodeId, ScrollHandle>>,
     /// What each scroller anchored to its end remembers between frames.
     pub anchors: RefCell<HashMap<NodeId, Rc<RefCell<AnchorState>>>>,
+    /// What each scroller keeps for its wheel glide and its scrollbar.
+    pub scrollers: RefCell<HashMap<NodeId, SharedScroller>>,
     /// Where each measured element came out in the window.
     pub bounds: Rc<RefCell<HashMap<NodeId, Bounds<gpui::Pixels>>>>,
     pub fields: Rc<RefCell<HashMap<NodeId, Field>>>,
@@ -70,6 +80,8 @@ pub struct Interaction {
     pub text_selection: RefCell<Option<TextSelection>>,
     /// Elements the pointer is over, for hover styles that ease instead of snapping.
     pub hovered: RefCell<HashSet<NodeId>>,
+    /// Elements the primary button is held down on, for `active` styles that ease.
+    pub pressed: RefCell<HashSet<NodeId>>,
     /// Transitions in flight, by element.
     pub animations: RefCell<HashMap<NodeId, Animation>>,
     /// Set while painting when something is still easing, so another frame is asked for.
@@ -92,12 +104,17 @@ pub struct Interaction {
     pub views: RefCell<HashMap<NodeId, Entity<NodeView>>>,
     /// The elements that are the top of a view, as of the last time the whole document was built.
     pub view_roots: RefCell<ViewRoots>,
+    /// Which children of scrollers are rows drawn as views, for the version of the tree in the first field.
+    pub row_plan: RefCell<(u64, Rc<RowPlan>)>,
     /// The app's own GPUI views, by the node they are drawn in. They outlive a reload (see `elements.rs`).
     pub instances: RefCell<Instances>,
     pub workbench: RefCell<Option<WeakEntity<Workbench>>>,
     pub images: Images,
     /// The scaled copy each image element last drew, which it keeps drawing while another loads.
     pub drawn_images: RefCell<HashMap<NodeId, Drawn>>,
+    /// The image elements still waiting for their source or a copy of it, each with the key of the
+    /// job it waits for, so a finished job draws again only the views of the elements waiting for it.
+    pub waiting_images: RefCell<HashMap<NodeId, String>>,
 }
 
 impl Interaction {
@@ -107,11 +124,13 @@ impl Interaction {
             focus: RefCell::new(HashMap::new()),
             scroll: RefCell::new(HashMap::new()),
             anchors: RefCell::new(HashMap::new()),
+            scrollers: RefCell::new(HashMap::new()),
             fields,
             texts: RefCell::new(HashMap::new()),
             text_selection: RefCell::new(None),
             bounds: Rc::new(RefCell::new(HashMap::new())),
             hovered: RefCell::new(HashSet::new()),
+            pressed: RefCell::new(HashSet::new()),
             animations: RefCell::new(HashMap::new()),
             animating: Cell::new(false),
             animating_ids: RefCell::new(HashSet::new()),
@@ -123,10 +142,12 @@ impl Interaction {
             bounds_changed: Rc::new(RefCell::new(HashSet::new())),
             views: RefCell::new(HashMap::new()),
             view_roots: RefCell::new(ViewRoots::default()),
+            row_plan: RefCell::new((u64::MAX, Rc::new(RowPlan::default()))),
             instances: RefCell::new(Instances::default()),
             workbench: RefCell::new(Some(cx.weak_entity())),
             images,
             drawn_images: RefCell::new(HashMap::new()),
+            waiting_images: RefCell::new(HashMap::new()),
         }
     }
 
@@ -136,11 +157,13 @@ impl Interaction {
         self.focus.borrow_mut().clear();
         self.scroll.borrow_mut().clear();
         self.anchors.borrow_mut().clear();
+        self.scrollers.borrow_mut().clear();
         self.bounds.borrow_mut().clear();
         self.fields.borrow_mut().clear();
         self.texts.borrow_mut().clear();
         *self.text_selection.borrow_mut() = None;
         self.hovered.borrow_mut().clear();
+        self.pressed.borrow_mut().clear();
         self.animations.borrow_mut().clear();
         self.animating.set(false);
         self.animating_ids.borrow_mut().clear();
@@ -150,6 +173,8 @@ impl Interaction {
         self.bounds_changed.borrow_mut().clear();
         self.views.borrow_mut().clear();
         self.view_roots.borrow_mut().clear();
+        self.waiting_images.borrow_mut().clear();
+        *self.row_plan.borrow_mut() = (u64::MAX, Rc::new(RowPlan::default()));
     }
 
     fn focus_handle(&self, id: NodeId, cx: &mut Context<Workbench>) -> FocusHandle {
@@ -170,6 +195,8 @@ pub struct NodeView {
     pub workbench: WeakEntity<Workbench>,
     pub root: NodeId,
     pub inherited: Inherited,
+    /// Whether this is a row of a scroller, which moves and is sized by its content (`rows.rs`).
+    pub row: bool,
 }
 
 /// How many views were built, and the nanoseconds that took, for the report.
@@ -183,8 +210,9 @@ impl Render for NodeView {
         };
         let root = self.root;
         let inherited = self.inherited.clone();
+        let row = self.row;
         let started = Instant::now();
-        let element = workbench.update(cx, |workbench, cx| workbench.build_view(root, inherited, cx));
+        let element = workbench.update(cx, |workbench, cx| workbench.build_view(root, inherited, row, cx));
         VIEW_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         VIEW_NANOS.fetch_add(started.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         element
@@ -204,11 +232,13 @@ pub struct Painter<'a> {
     /// The view being built, whose top element is drawn in place rather than as a view.
     /// Views do not nest: building one never starts another.
     inside_view: Option<NodeId>,
+    /// Whether that view is a row, which is sized by its content like any element in the flow.
+    row_view: bool,
 }
 
 impl<'a> Painter<'a> {
-    pub fn new(tree: &'a Tree, interaction: &'a Interaction, inside_view: Option<NodeId>) -> Self {
-        Self { tree, interaction, weights: RefCell::new(HashMap::new()), inside_view }
+    pub fn new(tree: &'a Tree, interaction: &'a Interaction, inside_view: Option<NodeId>, row_view: bool) -> Self {
+        Self { tree, interaction, weights: RefCell::new(HashMap::new()), inside_view, row_view }
     }
 
     /// How many nodes are under `id`, itself included.
@@ -321,10 +351,37 @@ impl<'a> Painter<'a> {
         } else {
             (style.height, style.min_height, style.width)
         };
+        let pixels = |dimension: Option<Dimension>| matches!(dimension, Some(Dimension::Px(_)));
         let sized_by_basis = fixed(style.basis) && nothing(main_minimum);
-        let main_ok = fixed(main) || sized_by_basis || (fills && nothing(main_minimum));
-        let cross_ok = fixed(cross) || stretches;
+        // A share, a stretch or what is left is only a size if the parent's own is known: in a
+        // parent as tall as its content, a stretched view is laid out as nothing and what it
+        // draws lands on whatever comes after it.
+        let main_ok = pixels(main)
+            || (pixels(style.basis) && nothing(main_minimum))
+            || ((fixed(main) || sized_by_basis || (fills && nothing(main_minimum)))
+                && self.definite_along(parent, parent_style.row == Some(true)));
+        let cross_ok = pixels(cross)
+            || ((fixed(cross) || stretches) && self.definite_along(parent, parent_style.row != Some(true)));
         main_ok && cross_ok
+    }
+
+    /// Whether an element's width (`horizontal`) or height is known before its content is laid
+    /// out: it is fixed, or it follows from a parent whose own size is known, up to the window.
+    fn definite_along(&self, id: NodeId, horizontal: bool) -> bool {
+        let mut current = id;
+        while current != ROOT {
+            let Some(parent) = self.tree.nodes.get(&current).and_then(|node| node.parent) else {
+                return true;
+            };
+            let style = self.computed(current).style.clone();
+            let parent_style = self.computed(parent).style.clone();
+            match length_source(&style, &parent_style, horizontal) {
+                LengthSource::Fixed => return true,
+                LengthSource::Content => return false,
+                LengthSource::Parent => current = parent,
+            }
+        }
+        true
     }
 
     /// The element as a cached view of its own, when it is big enough to be worth one and the
@@ -339,6 +396,13 @@ impl<'a> Painter<'a> {
         if self.inside_view.is_some() || std::env::var_os("SVELTE_GPUI_NO_VIEWS").is_some() {
             return None;
         }
+        if let Some(row) = self.row_view_element(id, style, inherited, cx) {
+            return Some(row);
+        }
+        // Views do not nest: what holds rows that are views is drawn in the open.
+        if self.row_plan().hosts.contains(&id) {
+            return None;
+        }
         let weight = self.weight(id);
         if !(VIEW_MIN_WEIGHT..=VIEW_MAX_WEIGHT).contains(&weight) || !self.sized_by_parent(id, style) {
             return None;
@@ -349,7 +413,7 @@ impl<'a> Painter<'a> {
             Some(entity) => entity,
             None => {
                 let inherited = inherited.clone();
-                let entity = cx.new(|_| NodeView { workbench, root: id, inherited });
+                let entity = cx.new(|_| NodeView { workbench, root: id, inherited, row: false });
                 self.interaction.views.borrow_mut().insert(id, entity.clone());
                 entity
             }
@@ -435,14 +499,19 @@ impl<'a> Painter<'a> {
             }
         }
         let eased = computed.style.transition.is_some();
+        // An `active` style eases only if the host lays it over the style, which needs the press.
+        let eases_press = eased && computed.active.is_some();
         if eased {
             self.ease_style(id, &mut computed, inherited.colour);
         }
         let style = &computed.style;
-        let inherited = inherited.under(style);
+        let inherited = select::inherit_under(inherited, style, primitive, node);
 
         let mut element = zoom_text(style::apply(div().flex(), style), style, &inherited);
-        if is_view_top {
+        if primitive == Primitive::Text && inherited.selectable && style.cursor.is_none() {
+            element = element.cursor_text();
+        }
+        if is_view_top && !self.row_view {
             // The outer layout sized this box; it fills it, and the margins are the outer layout's.
             element = element.w_full().h_full().m_0();
         }
@@ -471,15 +540,39 @@ impl<'a> Painter<'a> {
             }
         };
         // A selectable text is measured too: a drag that leaves it finds the paragraph it enters by where it is.
-        let selectable = primitive == Primitive::Text && node.attributes.contains_key("selectable");
+        let selectable = primitive == Primitive::Text && inherited.selectable;
         if node.observed() || listens_for_pointer(node) || listens_for_drag(node) || selectable {
             element = element.child(self.measure(id));
         }
-        let drawn = self.interactive(element, id, node, primitive, &computed, eased, cx);
-        match (anchored_slots, anchoring_of(node)) {
-            (Some(slots), Some(anchoring)) => Some(self.anchored(drawn, id, anchoring, slots)),
-            _ => Some(drawn),
+        let drawn = self.interactive(element, id, node, primitive, &computed, eased, eases_press, selectable, cx);
+        let drawn = match (anchored_slots, anchoring_of(node)) {
+            (Some(slots), Some(anchoring)) => self.anchored(drawn, id, anchoring, slots),
+            _ => drawn,
+        };
+        let drawn = scaled(drawn, computed.style.scale);
+        if primitive == Primitive::Scroll {
+            return Some(self.scroller(drawn, id, node, &inherited));
         }
+        Some(drawn)
+    }
+
+    /// A scroller, wrapped so its wheel glides and it draws a scrollbar.
+    fn scroller(&self, scroller: AnyElement, id: NodeId, node: &Node, inherited: &Inherited) -> AnyElement {
+        let state = self.interaction.scrollers.borrow_mut().entry(id).or_default().clone();
+        let number = |name: &str| node.attributes.get(name).and_then(|text| text.parse::<f32>().ok());
+        let extent = number("extent").map(|total| Extent { total, origin: number("origin").unwrap_or(0.0) });
+        Scroller {
+            inner: scroller,
+            node: id,
+            handle: self.interaction.scroll_handle(id),
+            horizontal: node.attributes.contains_key("horizontal"),
+            state,
+            look: scrollbar::BarLook::parse(node.attributes.get("scrollbar").map(String::as_str)),
+            extent,
+            text: inherited.colour,
+            workbench: self.interaction.workbench.borrow().clone(),
+        }
+        .into_any_element()
     }
 
     /// A scroller with an anchor, wrapped so it can keep its place or its end while it is laid out.
@@ -495,8 +588,15 @@ impl<'a> Painter<'a> {
         let changed = self.interaction.bounds_changed.clone();
         let viewport = self.interaction.viewport.clone();
         canvas(
-            move |bounds, _, _| {
+            move |bounds, window, _| {
                 let view = viewport.get();
+                // A row drawn from what it painted before is not measured again; it says how far it moved.
+                let moved = placed.clone();
+                window.on_relocation(move |delta| {
+                    if let Some(known) = moved.borrow_mut().get_mut(&id) {
+                        known.origin += delta;
+                    }
+                });
                 let before = placed.borrow_mut().insert(id, bounds);
                 let was_near = before.map(|old| !is_far_away(old, view));
                 if was_near != Some(!is_far_away(bounds, view)) {
@@ -537,9 +637,102 @@ fn is_far_away(bounds: Bounds<gpui::Pixels>, window: (f32, f32)) -> bool {
         || f32::from(bounds.left()) > width * 2.0
 }
 
+/// Where an element's width or height comes from, before its content is laid out.
+#[derive(Debug, PartialEq)]
+enum LengthSource {
+    /// Pixels of its own.
+    Fixed,
+    /// A share of the parent, a stretch across it, or a part of what is left along it: as known as
+    /// the parent's own length.
+    Parent,
+    /// Its content, which the outer layout has to look at.
+    Content,
+}
+
+/// Where an element's length along an axis comes from, given its parent's style. `horizontal`
+/// asks for the width, otherwise the height.
+fn length_source(style: &Style, parent: &Style, horizontal: bool) -> LengthSource {
+    let own = if horizontal { style.width } else { style.height };
+    let is_pixels = |dimension: Option<Dimension>| matches!(dimension, Some(Dimension::Px(_)));
+    let is_share = |dimension: Option<Dimension>| matches!(dimension, Some(Dimension::Percent(_)));
+    if is_pixels(own) {
+        return LengthSource::Fixed;
+    }
+    if style.absolute == Some(true) {
+        return LengthSource::Content;
+    }
+    if is_share(own) {
+        return LengthSource::Parent;
+    }
+    let along_the_row = parent.row == Some(true);
+    if horizontal == along_the_row {
+        if is_pixels(style.basis) {
+            return LengthSource::Fixed;
+        }
+        if is_share(style.basis) || style.grow.unwrap_or(0.0) > 0.0 {
+            return LengthSource::Parent;
+        }
+        return LengthSource::Content;
+    }
+    if matches!(style.align_self.or(parent.align_items), None | Some(style::Align::Stretch)) {
+        return LengthSource::Parent;
+    }
+    LengthSource::Content
+}
+
 fn attribute<'a>(node: &'a Node, name: &str) -> &'a str {
     match node.attributes.get(name) {
         Some(value) => value.as_str(),
         None => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flex(row: bool) -> Style {
+        let mut style = Style::default();
+        style.row = Some(row);
+        style
+    }
+
+    #[test]
+    fn a_row_in_a_column_is_as_tall_as_its_content_and_as_wide_as_the_column() {
+        let (row, column) = (flex(true), flex(false));
+        assert_eq!(length_source(&row, &column, false), LengthSource::Content);
+        assert_eq!(length_source(&row, &column, true), LengthSource::Parent);
+    }
+
+    #[test]
+    fn what_is_left_along_a_row_follows_the_row_and_what_is_stretched_across_it_follows_its_height() {
+        let mut text = Style::default();
+        text.grow = Some(1.0);
+        let row = flex(true);
+        assert_eq!(length_source(&text, &row, true), LengthSource::Parent);
+        assert_eq!(length_source(&text, &row, false), LengthSource::Parent);
+        text.align_self = Some(style::Align::Start);
+        assert_eq!(length_source(&text, &row, false), LengthSource::Content);
+    }
+
+    #[test]
+    fn pixels_are_fixed_whatever_the_parent_is() {
+        let mut view = Style::default();
+        view.height = Some(Dimension::Px(40.0));
+        view.basis = Some(Dimension::Px(10.0));
+        assert_eq!(length_source(&view, &flex(false), false), LengthSource::Fixed);
+        view.height = None;
+        assert_eq!(length_source(&view, &flex(false), false), LengthSource::Fixed);
+        assert_eq!(length_source(&view, &flex(true), false), LengthSource::Parent);
+    }
+
+    #[test]
+    fn a_share_follows_the_parent_and_an_absolute_element_is_its_content() {
+        let mut view = Style::default();
+        view.width = Some(Dimension::Percent(50.0));
+        assert_eq!(length_source(&view, &flex(false), true), LengthSource::Parent);
+        view.width = None;
+        view.absolute = Some(true);
+        assert_eq!(length_source(&view, &flex(false), true), LengthSource::Content);
     }
 }

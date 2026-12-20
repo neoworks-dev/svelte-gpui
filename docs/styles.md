@@ -62,6 +62,7 @@ do: children stretch across by default, and `flex: 1` grows from nothing.
 | `top`, `right`, `bottom`, `left` | `Size` | |
 | `overflow` | `"visible"` \| `"hidden"` | `"hidden"` clips children, including to rounded corners. |
 | `translate` | `[x, y]` | Moves the element after layout, in pixels. Use it for drags and offsets. |
+| `scale` | `number` | Paints the element and everything in it larger or smaller around its centre. Layout and hit testing keep the real box, so nothing around it moves. For presses and pops; see Transitions. |
 | `zoom` | `number` | Multiplies every length in the element and everything inside it. See below. |
 
 Later siblings draw over earlier ones; there is no `zIndex`. To put something on top,
@@ -105,7 +106,7 @@ included.
 
 | Property | Values | |
 |---|---|---|
-| `background` | `Color` | |
+| `background` | `Color` \| `LinearGradient` | A colour, or a linear gradient; see below. |
 | `opacity` | `number` | 0 to 1, for the element and everything inside it. |
 | `borderWidth` | `Sides<number>` | |
 | `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth` | `number` | |
@@ -113,6 +114,33 @@ included.
 | `radius` | `number` \| `[topLeft, topRight, bottomRight, bottomLeft]` | Corner radius. |
 | `shadow` | `Shadow` \| `Shadow[]` \| `null` | `{ x?, y?, blur?, spread?, color? }`. The colour defaults to black at 30%. |
 | `cursor` | `"default"` \| `"pointer"` \| `"text"` \| `"grab"` \| `"grabbing"` \| `"crosshair"` \| `"col-resize"` \| `"row-resize"` \| `"nwse-resize"` \| `"nesw-resize"` \| `"not-allowed"` | The pointer's shape over the element. `nwse-resize` points from top left to bottom right and `nesw-resize` from top right to bottom left, for resizing from a corner. |
+
+### Gradients
+
+`background` also takes a linear gradient between two colours:
+
+```svelte
+<View style={{ height: 400, background: { angle: "to bottom", from: "#5b3a8c", to: "transparent" } }} />
+```
+
+| Field | Values | |
+|---|---|---|
+| `angle` | `number` \| `"to top"` \| `"to right"` \| `"to bottom"` \| `"to left"` | Degrees as in CSS: 0 points up and a larger angle turns clockwise, so 180 runs downwards. The default is `"to bottom"`. |
+| `from` | `Color` \| `{ color, at? }` | The colour at the start. `at` is where it sits along the gradient line, from 0 at the start of the box to 1 at its end, and defaults to 0. |
+| `to` | `Color` \| `{ color, at? }` | The colour at the end. `at` defaults to 1. |
+
+There are exactly two stops, because that is what GPUI's renderer draws; more bands are
+two boxes, one over the other. Before the first stop and after the last the gradient
+holds that stop's colour, so `from: { color, at: 0.3 }` is flat until 30%. Positions are
+shares of the box, not pixels: for a wash that ends 400 pixels down, give the box that
+height. A corner direction such as CSS's `to bottom right` is not offered, because it
+depends on the box's shape; give an angle.
+
+Colours mix in sRGB, as CSS's `linear-gradient` does. A fully `transparent` end takes the
+hue of the other one, so a fade to `transparent` stays the colour it fades from and does not
+go grey. The gradient is computed per pixel, so it has no layers to show steps between.
+
+A gradient has no effect on a `Text`'s highlight, which stays a plain colour.
 
 ## Text
 
@@ -133,6 +161,8 @@ setting `color` or `fontSize` on a `Button` styles its label.
 | `truncate` | `boolean` | One line, cut off with an ellipsis. |
 | `maxLines` | `number` | At most that many lines, the last cut off with an ellipsis. |
 | `verticalAlign` | `number` | For an element inside a `Text`: how far it sits above the baseline, in pixels. Negative lowers it. Not inherited. |
+| `selectable` | `boolean` | The pointer can select the text inside, as on a web page. A button, a field, an overlay and a view with `onpress` or `ondown` stop it for what they hold unless their own style sets it. See [Selecting text](primitives.md#selecting-text). |
+| `selectionColor` | `Color` | The highlight behind selected text. The default is the blue a field's selection has. |
 
 The window starts with white-ish text (`#f4f4f5`) on a dark background (`#18181b`).
 Set `background` on the root `View` to change it.
@@ -166,20 +196,41 @@ When the app needs to know, for example to show something else on hover, use
 
 ## Transitions
 
-`transition` eases changes to `background`, `color`, `borderColor` and `opacity`. It
-covers entering and leaving `hover`, and any change to `style` itself, such as a
-selected row changing colour. `active` and `focus` apply at once.
+`transition` eases changes to `background` (gradients too), `color`, `borderColor`, `opacity` and
+`scale`. It covers entering and leaving `hover` and `active` (the press), and any change to `style`
+itself, such as a selected row changing colour. `focus` applies at once, and so does `active` on an
+element without a transition.
 
 It takes one of these:
 
 | Value | |
 |---|---|
 | `number` | The duration in ms, with `ease`. |
-| `{ duration?, delay?, easing? }` | `easing` is `"linear"`, `"ease"`, `"ease-in"`, `"ease-out"` or `"ease-in-out"`. The duration defaults to 150. |
+| `{ duration?, delay?, easing?, scale? }` | `easing` is `"linear"`, `"ease"`, `"ease-in"`, `"ease-out"`, `"ease-in-out"` or `"spring"`. The duration defaults to 150. `scale` gives the scale its own `{ duration?, easing? }` (or a duration). |
+
+`"spring"` lets `scale` overshoot by about a fifth, swing back once and settle, which makes a
+press or a pop feel physical; colours and opacity ease as `"ease"` meanwhile. 350 to 450 ms
+suits it, which is slow for a hover colour, so give the scale its own timing. A button whose
+hover colour takes 120 ms and that gives under the press:
+
+```svelte
+<Button
+  style={{ ...look, transition: { duration: 120, scale: { duration: 400, easing: "spring" } } }}
+  active={{ scale: 0.94 }}
+>
+```
+
+A pop is the app setting `scale` for a moment, as `examples/press-spring` does with a heart.
+While the scale is not 1, text and icons are stretched from their usual raster, which is
+invisible in a press or a pop but soft if an element stays scaled.
 
 Colours ease as CSS's do, in premultiplied alpha: going to or from `transparent` fades
 the other colour in or out and never passes through black. A `color` that one side leaves
 out is the text colour the element inherits.
+
+A `background` that changes between gradients eases the angle, and each stop's colour and
+position. Between a gradient and a plain colour, the colour counts as a gradient of that one
+colour, and a missing `background` as a gradient of nothing.
 
 Sizes, positions and `translate` are not eased by `transition`. Animate them with a
 `Tween` or `Spring` instead; see [Motion](motion.md).

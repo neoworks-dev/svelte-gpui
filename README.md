@@ -97,8 +97,9 @@ id, version and icon live in its `package.json`. See [docs/packaging.md](docs/pa
 - **The host** (`host/`) keeps a copy of the tree, parses each element's style object
   once per distinct value (`style/`), and draws every primitive as a GPUI element
   (`render/`). Large, stable parts of the tree become cached GPUI views, so a change
-  elsewhere does not rebuild them. `workbench/` is the window: input, focus, the clock
-  and what it reports back to the app.
+  elsewhere does not rebuild them, and the rows of a `List` are views that GPUI moves
+  while the list scrolls, so only a row that changed is laid out and painted again.
+  `workbench/` is the window: input, focus, the clock and what it reports back to the app.
 - **Network and files** (`fetch`, `WebSocket`, `files`) run on threads in the host
   (`host/src/io/`), and each result reaches the app as soon as it arrives. See
   [docs/io.md](docs/io.md).
@@ -120,8 +121,8 @@ From `@neoworks/svelte-gpui/ui`:
 | `Text` | A paragraph. Nested `Text` elements are runs inside it, with their own colour, weight, font or background, and the paragraph wraps as one. `pre` keeps whitespace. |
 | `Button` | Pressed by the pointer, or by Enter and Space while it has focus. `disabled`. |
 | `Input` | A text field the host edits, with input methods, selection, the clipboard, `multiline`, `secure`, `numeric`, `maxLength`, `bind:value`, `oninput`, `onsubmit` and `oncommit`. |
-| `Scroll` | Content that scrolls, vertically or `horizontal`, with `onscroll` and `scrollTo()`. `anchor` keeps the end, or what you are looking at, in place while the host lays out. |
-| `List` | Only the rows near the window are built, so 100,000 items cost what a screenful does. Rows of one height (`rowHeight`), or of different heights, which it measures as they are drawn while the window keeps its place. `scrollToIndex()`, `stickToEnd`. |
+| `Scroll` | Content that scrolls, vertically or `horizontal`, with `onscroll` and `scrollTo()`. A mouse wheel glides to its target, a touchpad moves it 1:1, and an overlay scrollbar shows while it moves (`scrollbar` hides or tints it). `anchor` keeps the end, or what you are looking at, in place while the host lays out. `rows` draws big children from a cache while it scrolls. |
+| `List` | Only the rows near the window are built, so 100,000 items cost what a screenful does. Rows of one height (`rowHeight`), or of different heights, which it measures as they are drawn while the window keeps its place. `scrollToIndex()`, `stickToEnd`, and a scrollbar that stands for the whole list. |
 | `Image` | A file path relative to the bundle, a `data:` URL, or an `http(s)` URL fetched on a thread and cached. It loads when it nears the window and is decoded no larger than it is drawn. |
 | `Icon` | SVG markup or a file, tinted with `color` or the text colour around it. The build loads `.svg` imports as text, so `import gear from "@phosphor-icons/core/regular/gear.svg"` works. |
 | `Canvas` | Pixels to paint into. The host keeps a buffer at the window's scale and rasterises each call with tiny-skia as it arrives: `begin`, `lineTo`, `end`, `line`, `fillRect`, `fillCircle`, `clear`. A stroke costs the same however much is already drawn. Takes the pointer events `View` does. |
@@ -173,7 +174,7 @@ The demo, on one machine:
 
 | | |
 |---|---|
-| Mount, including Svelte's runtime | 8 ms, 191 nodes |
+| Mount, including Svelte's runtime | 8 ms, 191 nodes (2026-11-13, with 232 nodes: 7 to 8 ms, where it took 11 to 13 before primitives were one effect each) |
 | Memory, first section | 198 MB PSS, of which QuickJS holds 2 MB |
 | Building GPUI elements for a frame | 0.02 to 0.05 ms |
 | The list section, 100,000 rows in JS | 679 nodes in the host, 29 MB in QuickJS |
@@ -182,6 +183,39 @@ The demo, on one machine:
 
 Most of the memory is GPUI itself: the system fonts it loads, the GPU driver, and
 Vulkan's loader.
+
+Scrolling a `List` of 1,079 songs in Drift (about 30 rows built, 1,900 nodes), 2026-11-13, a notched wheel, the
+average frame while scrolling, mean of three runs:
+
+| Drawing a frame (layout, painting, building elements) | 60 Hz output | 144 Hz output |
+|---|---|---|
+| Every built row laid out and painted each frame | 7.1 ms | 6.6 ms |
+| Rows that did not change moved, the rest drawn again | 3.0 ms | 2.1 ms |
+| Frames per second, the first way, then the second | 61, then 62 (display limited) | 112, then 158 |
+
+Of the 3.0 ms, the rows that changed take most: a row just built is drawn two or three times as its size and images
+settle, and the row under the pointer is drawn again each frame. A row that did not change costs about 20 µs to move.
+The rest of a frame is the app's JavaScript, mostly mounting the row that scrolls into view. A Drift row is about
+70 nodes: 30 primitives inside 18 of the app's own components. The same scroll, 2026-11-13, three runs each, in the
+real host, the figures as the range of the three:
+
+| JavaScript | before | after |
+|---|---|---|
+| Per row that scrolls in, all events counted (scroll, layout, resize, load) | 4.8 to 5.2 ms | 3.4 to 3.5 ms |
+| Per frame, at 60 Hz | 3.8 to 4.0 ms | 2.6 ms |
+
+And in QuickJS alone, CPU time with no window, mounting one Drift row, three runs of ten rounds of a hundred rows:
+
+| Mounting one row | ms |
+|---|---|
+| Before | 3.2 to 3.4 |
+| Primitives are one effect each (`runtime/ui/primitive.ts`) | 2.2 |
+| Nodes made lazily, and freed without a cycle collection | 1.76 |
+| Svelte's block managers no longer hold themselves | 1.64 |
+
+What is left of the 1.64 ms is Svelte's reactivity for the row's own components, about 95 effects and 50 deriveds
+(60%), the node tree and its operations (25%), the primitives (7%) and the app's own code. Each effect or
+derived costs 2 to 4 µs in QuickJS when made alone and an `{#if}` about 12 µs.
 
 ## Testing without a pointer
 
@@ -194,6 +228,8 @@ on an attribute with `@name=value`:
 - `--do down:TEXT:x,y`, `move:TEXT:x,y` and `up:TEXT:x,y` drive the pointer, in window
   coordinates.
 - `--do scroll:TEXT:PIXELS` scrolls the nearest scrolling ancestor.
+- `--do mouse:X,Y`, `mousedown:X,Y`, `mouseup:X,Y` and `wheel:X,Y:LINES` send real pointer input through GPUI: hover
+  styles, scrollbar drags, mouse-wheel glides.
 - `--do drop:TEXT:/a/file,/another` drops files from another program on what listens for `ondrop`.
 
 `--report` and `--exit-after-ms` print memory, timings and the tree's shape.

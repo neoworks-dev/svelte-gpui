@@ -1,9 +1,9 @@
-//! Scroll requests the app makes while it handles an event.
+//! Scroll requests the app makes while it handles an event, and the ones the scrollbar makes of it.
 
 use gpui::{Context, point, px};
 
 use super::Workbench;
-use crate::tree::Command;
+use crate::tree::{Command, NodeId};
 
 impl Workbench {
     /// Moves the scrolling elements the app just asked to move, before anything is drawn. A
@@ -27,7 +27,22 @@ impl Workbench {
             });
         }
         for id in moved {
+            self.stop_gliding(id);
             self.touch(id, cx);
         }
+    }
+
+    /// A scroller that was asked to be somewhere stays there: what its wheel had left to cover is forgotten.
+    pub(super) fn stop_gliding(&self, id: NodeId) {
+        if let Some(state) = self.interaction.scrollers.borrow().get(&id) {
+            state.borrow_mut().glide.cancel();
+        }
+    }
+
+    /// The user dragged the scrollbar of a scroller that shows only a stretch of something longer, to
+    /// `offset` counted over the whole of it. Only the app knows how to get there, so it hears `scrollbar`.
+    pub(crate) fn scrollbar_moved(&mut self, id: NodeId, offset: f32, cx: &mut Context<Self>) {
+        self.stop_gliding(id);
+        self.emit(id, "scrollbar", format!("{{\"offset\":{offset}}}"), cx);
     }
 }

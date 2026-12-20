@@ -56,7 +56,10 @@ export interface GotoEvent {
 
 /** Where the editor says its lines and keyed blocks are drawn, in pixels from the top left of the editor. */
 export interface PlacesEvent {
+  /** Where the text area starts, right of the gutter. Scrolling sideways does not move it. */
   textLeft: number;
+  /** How far the text is scrolled sideways; a character that is `x` pixels into its line is at `textLeft - scrollLeft + x`. */
+  scrollLeft?: number;
   lineHeight: number;
   rows: { row: number; top: number }[];
   blocks: { key: string; top: number; height: number }[];

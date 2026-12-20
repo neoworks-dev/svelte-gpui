@@ -467,6 +467,7 @@ impl VimLayer {
             }
             Simple::SetMark(name) => vec![Command::SetMark { name }],
             Simple::Scroll(align) => vec![Command::ScrollTo { align }],
+            Simple::Language(action) => vec![Command::Language { action }],
             Simple::SaveAndClose => {
                 vec![Command::Save, Command::Request { request: AppRequest::CloseTab { discard: false } }]
             }
@@ -585,7 +586,6 @@ impl VimLayer {
             InsertAt::Cursor => {}
             InsertAt::AfterCursor => commands.push(move_without_extending(Motion::AfterCursor)),
             InsertAt::FirstNonBlank => commands.push(move_without_extending(Motion::FirstNonBlank)),
-            InsertAt::LineStart => commands.push(move_without_extending(Motion::LineStart)),
             InsertAt::LineEnd => commands.push(move_without_extending(Motion::LineEnd)),
             InsertAt::LineBelow => {
                 commands.push(Command::OpenLine { above: false });

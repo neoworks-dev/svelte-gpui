@@ -10,8 +10,8 @@ do not exist. Code written from web habits compiles and then draws nothing. `fet
 `WebSocket` and a `files` API do exist, run by the host (`docs/io.md`).
 
 Full docs: `docs/` in the svelte-gpui repo. Start at `docs/README.md`. The types in
-`runtime/ui/style.ts`, `runtime/ui/events.ts` and each `runtime/ui/*.svelte` `Props`
-are the reference. The app in `examples/demo` uses every feature.
+`runtime/ui/style.ts`, `runtime/ui/events.ts` and each primitive's `Props` (`runtime/ui/View.ts`,
+`Text.ts`, … and the `runtime/ui/*.svelte` components) are the reference. The app in `examples/demo` uses every feature.
 
 ## Rules
 
@@ -34,17 +34,20 @@ are the reference. The app in `examples/demo` uses every feature.
 7. **No DOM or browser storage.** Measure with `onlayout`. Reach a primitive's methods
    with `bind:this`. There is no `document` and no `getBoundingClientRect`. For
    storage, write files with `files`.
+8. **A primitive draws its `children` once.** `View`, `Text`, `Button` and `Overlay` take
+   the snippet they get when they are made. Put what changes inside it, in an `{#if}` or
+   an `{#each}`, rather than passing a different snippet later.
 
 ## Primitives at a glance
 
 | Component | Key props | Methods |
 |---|---|---|
 | `View` | `style hover active focus focusable keepFocus copyText onpress onhover ondown buttons onmove onup onwheel onlayout onresize onkey onfocus onblur ondragenter ondragover ondragleave ondrop` | `focus()`, `blur()` |
-| `Text` | `style pre selectable onlayout`; nest `Text` for runs in one paragraph; any other element inside is an inline box sized by its `width`/`height` (or the font size), moved by `verticalAlign`. `selectable` (not inherited; put it on the outermost `Text`) lets the pointer select: drag (also across selectable paragraphs, copied joined with a line break; text that is not selectable is skipped), double-click a word and triple-click a paragraph (dragging on grows by those), shift-press extends, Ctrl+C copies. An inline box copies as its `copyText` (`View`, `Image`, `Icon`), else as nothing. Removing a paragraph (a `List` row scrolling away) that holds an end of the selection ends it | |
+| `Text` | `style pre onlayout`; nest `Text` for runs in one paragraph; any other element inside is an inline box sized by its `width`/`height` (or the font size), moved by `verticalAlign`. Text is made selectable by the style `selectable: true` on it or on any element above it (inherited; a `Button`, `Input`, `Overlay` and a view with `onpress` or `ondown` stop it for what they hold unless their style says `selectable: true`): drag selects, also across paragraphs, double-click a word, triple-click a paragraph, Ctrl+C copies with a line break between paragraphs, Escape or a press elsewhere ends it. `selectionColor` colours it. A box in a paragraph copies as its `copyText` (`View`, `Image`, `Icon`), else as nothing. `window.selectedText()` gives what is selected | |
 | `Button` | `style hover active focus disabled disabledStyle onpress onhover onkey onfocus onblur` | `focus()`, `blur()` |
 | `Input` | `bind:value placeholder multiline rows secure numeric maxLength disabled readonly style hover focus oninput onsubmit oncommit onselect onkey` | `focus()`, `blur()`, `select(start?, end?)`, `getSelection()` gives `{ start, end, firstRow, lastRow }` |
-| `Scroll` | `style horizontal anchor onscroll onlayout` (needs a bounded height; `anchor="content"` or `"end"` keeps what is in view in the host's layout pass, see below) | `scrollTo(offset)`, `scrollBy(delta)`, `position()` (`{ x, y, maxX, maxY }`, reactive; `onscroll` also fires when `maxY` changes) |
-| `List` | `items rowHeight? estimatedRowHeight row={snippet(item, index)} key overscan stickToEnd style` (virtualised; without `rowHeight` rows are measured and may differ) | `scrollToIndex(i, { align })` |
+| `Scroll` | `style horizontal anchor scrollbar rows onscroll onlayout` (needs a bounded height; `anchor="content"` or `"end"` keeps what is in view in the host's layout pass, see below; `scrollbar={false}` hides the overlay scrollbar, `scrollbar={{ color, activeColor, width }}` tints it; `rows` says the children are big rows, which the host keeps as painted and moves while scrolling (`List` sets it); `extent origin onscrollbar` are for content of which only a stretch is laid out) | `scrollTo(offset)`, `scrollBy(delta)` (both jump), `position()` (`{ x, y, maxX, maxY }`, reactive; `onscroll` also fires when `maxY` changes) |
+| `List` | `items rowHeight? estimatedRowHeight row={snippet(item, index)} key overscan stickToEnd style scrollbar` (virtualised; without `rowHeight` rows are measured and may differ) | `scrollToIndex(i, { align })` |
 | `Image` | `src` (path, `data:`, `http(s)`) `fit style copyText onload onerror` | |
 | `Icon` | `svg` (markup) or `src`, `size color style copyText`; tinted by the text colour | |
 | `Canvas` | `style vector ondown onmove onup onhover onwheel onlayout`; `vector` paints shapes as paths, for drawings redrawn whole | `begin(x,y,pen) lineTo end line fillRect fillCircle clear` |
@@ -62,24 +65,32 @@ These are the only keys; anything else is ignored. See `docs/styles.md` for valu
   columnGap padding paddingX paddingY padding{Top,Right,Bottom,Left} margin marginX
   marginY margin{Top,Right,Bottom,Left} display`
 - **Size and position:** `width height size minWidth minHeight maxWidth maxHeight
-  aspectRatio position inset top right bottom left overflow translate zoom`
+  aspectRatio position inset top right bottom left overflow translate scale zoom`
 - **Paint:** `background opacity borderWidth border{Top,Right,Bottom,Left}Width
   borderColor radius shadow cursor transition`
 - **Text:** `color fontSize fontWeight fontFamily lineHeight italic underline
-  strikethrough textAlign nowrap overflowWrap truncate maxLines uppercase verticalAlign`
+  strikethrough textAlign nowrap overflowWrap truncate maxLines uppercase verticalAlign selectable selectionColor`
 
 The values that trip people up:
 
 - `flex: 1` grows from a basis of 0, as in React Native.
+- `background` is a colour or a linear gradient, `{ angle?, from, to }`: `angle` in degrees (0 up, 180 down, the
+  default) or `"to top" | "to right" | "to bottom" | "to left"`; `from` and `to` are a colour or `{ color, at? }`
+  with `at` a share of the box (0 to 1, defaulting to 0 and 1). Exactly two stops. Mixed in sRGB; a `transparent`
+  end takes the other end's hue. It transitions like a colour.
 - `justify` takes `"between"` and `"around"`.
 - `align` takes `"start"`, `"center"`, `"end"`, `"stretch"` and `"baseline"`.
 - `padding` is a number, `[vertical, horizontal]` or `[top, right, bottom, left]`.
 - `radius` is a number or four corners.
 - `fontFamily` is `"sans"` (Geist), `"mono"` (JetBrains Mono) or an installed font.
 - `lineHeight` is in pixels.
-- `transition` eases only `background`, `color`, `borderColor` and `opacity`, in premultiplied alpha (`transparent`
+- `transition` eases only `background` (gradients too), `color`, `borderColor`, `opacity` and `scale`, in premultiplied alpha (`transparent`
   fades, it does not pass through black); a `color` one side leaves out is the inherited one. Animate
   size and position with `Tween` or `Spring` driving `translate`, `width` and so on.
+- `scale` paints an element and its contents larger or smaller around its centre without moving layout or hit
+  testing. A springy press is `transition: { duration: 120, scale: { duration: 400, easing: "spring" } }` with `active={{ scale: 0.94 }}`
+  (the scale's own timing keeps the hover colour quick);
+  `active` eases only on an element with a `transition`. Text is stretched while scaled, so keep it for presses and pops.
 - `zoom` scales an element's whole subtree in the host, like CSS's. A zoomable canvas sets
   it once on its layer instead of multiplying every child's sizes, so a zoom step restyles
   one element. Pointer positions and measured sizes stay in window pixels.
@@ -97,6 +108,19 @@ the user scrolls up, the child at the top of the window stays where it is on scr
 size. Scrolling back to the end, or `scrollTo` at or past `maxY`, pins it again. `anchor="content"` does the
 second part only. Only the scroller's own children are kept in place, and it is vertical only. Use it instead of
 `scrollTo` in an effect to follow a chat or a log: it needs no round trip. `examples/stick-to-end` shows it.
+
+## Wheel and scrollbar
+
+Every `Scroll` and `List` has both, from the host, with no code of yours. A wheel notch (a line delta) glides to its target
+in about 150 ms, easing out, and a notch that comes mid-glide extends the target; touchpad pixel deltas move 1:1; the
+innermost scroller that can move keeps the wheel. `scrollTo`, `scrollBy`, `scrollToIndex`, a scrollbar drag and `anchor`
+act at once and end a glide. Do not smooth scrolling yourself with a `Tween` on `scrollTo`.
+
+The overlay scrollbar shows while the content scrolls or the pointer is within 16 px of the edge, holds a second, fades,
+thickens under the pointer, drags, and jumps to where the track is pressed. It stands for the whole content (a `List`'s
+whole height, however few rows are built). Tint it for a theme with `scrollbar={{ color }}` (by default it is the text
+colour, translucent) or hide it with `scrollbar={false}`. Test it with `mouse`, `mousedown`, `mouseup` and `wheel` steps,
+which go through GPUI; `down`/`up` steps do not reach a scrollbar.
 
 ## Network and files
 
@@ -255,12 +279,10 @@ one. `docs/testing.md` lists the steps:
 - `press`, `hover`, `focus`, `type`, `key`, `compose`, `commit` (`press` and `down` move focus as a real press does);
 - `down`/`move`/`up` with window `x,y` (a third number is the button: `down:T:10,20,2` is a right press);
 - `drop:TARGET:/a/file,/b` and `dragover:…` for files dragged in;
-- `mousedown:X,Y[,CLICKS][,shift]` and `mouseup:X,Y` (the left button through GPUI, at window coordinates; `mouse:` moves with it held,
-  so `mousedown:80,30`, `mouse:80,30;330,52`, `mouseup:330,52` drags a selection; CLICKS 2 or 3 is a double or triple click;
-  `mousedown:150,157,1,shift` is a shift-press); `key:T:ctrl-c` copies selected text, and `clipboard.read()` in the app shows what was copied
-  (the offscreen display cannot offer a clipboard to other programs);
-- `mouse:X,Y` (a real pointer move through GPUI: hover styles and `onhover` follow; `X,Y;X,Y` travels) and
-  `wheel:X,Y:DY` (notches, negative scrolls down; `,px` last for touchpad pixels);
+- `mouse:X,Y`, `mousedown:X,Y` and `mouseup:X,Y` (real pointer input through GPUI: hover styles and `onhover` follow,
+  a scrollbar can be dragged; `X,Y;X,Y` travels; `mouse:X,Y,0` moves with the left button held, as a drag does, which
+  selects text; a fourth number on `mousedown` is the click count, `,shift` last holds shift) and
+  `wheel:X,Y:DY` (notches, negative scrolls down; `-1;-1;-1` is three in a row; `,px` last for touchpad pixels);
 - `scroll`, `wait`, `frames`.
 
 Targets are text, `@attr=value` or `@tag=g-canvas`. A colon in a target is written `\:`

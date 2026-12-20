@@ -3,7 +3,7 @@
 use gpui::{CursorStyle, Rgba, SharedString};
 use serde_json::Value;
 
-use super::{Align, Dimension, Easing, Justify, MONO, SANS, Shadow, Sides, Style, TextAlign, Transition};
+use super::{Align, Dimension, Easing, Fill, Justify, MONO, SANS, Shadow, Sides, Style, TextAlign, Timing, Transition};
 
 impl Style {
     /// Sets one property from the style object. Returns false when it is not understood,
@@ -81,8 +81,12 @@ impl Style {
                 let y = parts.get(1).copied().flatten().unwrap_or(0.0);
                 self.translate = Some((x, y));
             }
+            "scale" => self.scale = number(value),
             "transition" => self.transition = transition(value),
-            "background" => self.background = colour_of(value),
+            "background" => {
+                self.background = Fill::parse(value);
+                return self.background.is_some();
+            }
             "opacity" => self.opacity = number(value),
             "borderWidth" => self.border_width = sides(value).map(|side| side.and_then(pixels_of)),
             "borderTopWidth" => self.border_width[0] = number(value),
@@ -145,6 +149,8 @@ impl Style {
             "truncate" => self.truncate = value.as_bool(),
             "maxLines" => self.max_lines = value.as_u64().map(|lines| lines as usize),
             "uppercase" => self.uppercase = value.as_bool(),
+            "selectable" => self.selectable = value.as_bool(),
+            "selectionColor" => self.selection_color = colour_of(value),
             "zoom" => {
                 let Some(factor) = number(value).filter(|factor| *factor > 0.0) else {
                     return false;
@@ -267,20 +273,43 @@ fn sides(value: &Value) -> Sides<Option<Dimension>> {
 
 fn transition(value: &Value) -> Option<Transition> {
     if let Some(duration) = number(value) {
-        return Some(Transition { duration_ms: duration, delay_ms: 0.0, easing: Easing::EASE });
+        return Some(Transition {
+            duration_ms: duration,
+            delay_ms: 0.0,
+            easing: Easing::EASE,
+            spring: false,
+            scale: None,
+        });
     }
     let fields = value.as_object()?;
-    let easing = match fields.get("easing").and_then(Value::as_str) {
+    let main = timing(value)?;
+    Some(Transition {
+        duration_ms: main.duration_ms,
+        delay_ms: fields.get("delay").and_then(number).unwrap_or(0.0),
+        easing: main.easing,
+        spring: main.spring,
+        scale: fields.get("scale").and_then(timing),
+    })
+}
+
+/// A duration and a curve: a number of milliseconds, or `{ duration?, easing? }`.
+fn timing(value: &Value) -> Option<Timing> {
+    if let Some(duration) = number(value) {
+        return Some(Timing { duration_ms: duration, easing: Easing::EASE, spring: false });
+    }
+    let fields = value.as_object()?;
+    let name = fields.get("easing").and_then(Value::as_str);
+    let easing = match name {
         Some("linear") => Easing::LINEAR,
         Some("ease-in") => Easing(0.42, 0.0, 1.0, 1.0),
         Some("ease-out") => Easing(0.0, 0.0, 0.58, 1.0),
         Some("ease-in-out") => Easing(0.42, 0.0, 0.58, 1.0),
         _ => Easing::EASE,
     };
-    Some(Transition {
+    Some(Timing {
         duration_ms: fields.get("duration").and_then(number).unwrap_or(150.0),
-        delay_ms: fields.get("delay").and_then(number).unwrap_or(0.0),
         easing,
+        spring: name == Some("spring"),
     })
 }
 

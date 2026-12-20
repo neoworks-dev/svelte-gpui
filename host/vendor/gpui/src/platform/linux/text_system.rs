@@ -274,10 +274,7 @@ impl CosmicTextSystemState {
 
     fn raster_bounds(&mut self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let font = &self.loaded_fonts[params.font_id.0].font;
-        let subpixel_shift = point(
-            params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
-            params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
-        );
+        let subpixel_shift = subpixel_shift(params);
         let image = self
             .swash_cache
             .get_image(
@@ -310,10 +307,7 @@ impl CosmicTextSystemState {
         } else {
             let bitmap_size = glyph_bounds.size;
             let font = &self.loaded_fonts[params.font_id.0].font;
-            let subpixel_shift = point(
-                params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
-                params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
-            );
+            let subpixel_shift = subpixel_shift(params);
             let mut image = self
                 .swash_cache
                 .get_image(
@@ -578,4 +572,16 @@ fn face_info_into_properties(
 fn check_is_known_emoji_font(postscript_name: &str) -> bool {
     // TODO: Include other common emoji fonts
     postscript_name == "NotoColorEmoji"
+}
+
+/// How far right (and down) of its whole device pixel a glyph is rasterized: its subpixel variant
+/// as a fraction of a device pixel. The glyph is rasterized at the device size and placed at the
+/// floor of its device-pixel origin, so the shift is in device pixels too. Divided by the scale
+/// factor, as it once was, the last variant passes 0.875 below a scale of 1, `CacheKey::new`
+/// bins it as a whole pixel that is then dropped, and every such glyph lands most of a pixel left.
+fn subpixel_shift(params: &RenderGlyphParams) -> Point<f32> {
+    point(
+        params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32,
+        params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32,
+    )
 }

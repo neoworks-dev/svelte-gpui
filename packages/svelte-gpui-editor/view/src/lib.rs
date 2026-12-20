@@ -21,6 +21,7 @@ mod glide;
 mod grammars;
 mod hints;
 mod hover;
+mod hscroll;
 mod indent_paint;
 mod jump_paint;
 mod jump_view;
@@ -109,6 +110,11 @@ pub struct Editor {
     /// How far the text is scrolled, in pixels from the top of the first line. Each view of a
     /// document scrolls on its own.
     scroll_top: Pixels,
+    /// How far the text is moved left, in pixels (see `hscroll.rs`). Stays zero while lines wrap.
+    scroll_left: Pixels,
+    /// Whether the next frame that draws the newest cursor's line scrolls sideways to show the
+    /// cursor, set by any command that moved it.
+    reveal_cursor_sideways: bool,
     /// The glide the view is making to somewhere else, if there is one (see `glide.rs`).
     scroll_animation: Option<ScrollAnimation>,
     /// What the last frame drew; none before the first.
@@ -211,6 +217,8 @@ impl Editor {
             leader_key: false,
             pending_center: None,
             scroll_top: px(0.0),
+            scroll_left: px(0.0),
+            reveal_cursor_sideways: false,
             scroll_animation: None,
             layout: None,
             last_copied: None,
@@ -252,6 +260,8 @@ impl Editor {
         self.hover = None;
         self.document = document;
         self.scroll_top = self.remembered_scroll_top(document);
+        self.scroll_left = self.remembered_scroll_left(document);
+        self.reveal_cursor_sideways = false;
         self.scroll_animation = None;
         self.layout = None;
         self.pending_center = None;
@@ -332,9 +342,13 @@ impl Editor {
         }
         if outcome.reveal_newest {
             self.scroll_to_newest();
+            self.reveal_cursor_sideways = true;
         }
         if let Some(align) = outcome.scroll {
             self.scroll_newest_to(align);
+        }
+        if let Some(action) = outcome.language {
+            self.ask_language_server(action, cx);
         }
         if let Some(text) = &outcome.copied {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -360,6 +374,7 @@ impl Editor {
         }
         let own = cx.entity_id();
         let scroll_top = self.scroll_top;
+        let scroll_left = self.scroll_left;
         let others: Vec<WeakEntity<Editor>> = SCROLL_GROUPS.with(|groups| {
             let groups = groups.borrow();
             let same_group = groups.iter().filter(|(view, (group, _))| *group == self.scroll_group && **view != own);
@@ -368,6 +383,7 @@ impl Editor {
         for view in others {
             let _ = view.update(cx, |other, cx| {
                 other.set_scroll_top(scroll_top);
+                other.set_scroll_left(scroll_left);
                 cx.notify();
             });
         }
@@ -606,8 +622,11 @@ impl Editor {
                 blocks.push(json!({ "key": keyed.key, "top": f32::from(top), "height": f32::from(height) }));
             }
         }
+        // `textLeft` is where the text area starts, which a horizontal scroll does not move: the app's
+        // widgets over keyed blocks span the view's width. `scrollLeft` is how far the text in it is moved.
         let places = json!({
-            "textLeft": f32::from(layout.text_left - layout.bounds.left()),
+            "textLeft": f32::from(layout.text_area_left - layout.bounds.left()),
+            "scrollLeft": f32::from(layout.scroll_left),
             "lineHeight": f32::from(ROW_HEIGHT),
             "rows": rows,
             "blocks": blocks,
@@ -795,6 +814,9 @@ impl AppElement for Editor {
         }
         if name == "wrap" {
             self.wrap = value.as_bool().unwrap_or(false);
+            if self.wrap {
+                self.set_scroll_left(px(0.0));
+            }
             cx.notify();
             return;
         }
@@ -958,7 +980,7 @@ impl Render for Editor {
             .on_scroll_wheel(cx.listener(|editor, event: &ScrollWheelEvent, _window, cx| {
                 editor.hide_hover(cx);
                 editor.jump = None;
-                editor.wheel_scrolled(event.delta);
+                editor.wheel_scrolled(event.delta, event.modifiers.shift);
                 editor.occurrences_may_have_changed(cx);
                 editor.refresh_search_marks(cx);
                 editor.scroll_group_to_here(cx);

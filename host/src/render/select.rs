@@ -10,9 +10,11 @@ use gpui::{
     Context, Div, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, Stateful, TextLayout, TextRun,
 };
 
-use super::Painter;
 use super::inline::FlowLayout;
-use crate::tree::NodeId;
+use super::text::Inherited;
+use super::{Painter, Primitive};
+use crate::style::Style;
+use crate::tree::{Node, NodeId};
 use crate::workbench::Workbench;
 
 impl Painter<'_> {
@@ -32,6 +34,24 @@ impl Painter<'_> {
                 workbench.text_pointer_over(id, event.position);
             }))
     }
+}
+
+/// What the children of an element inherit. Selectability stops at an element that is pressed on
+/// its own (a button, a field, a view that listens for `press` or `down`) and at an overlay, unless
+/// its style says `selectable` itself: a press there is for the element, not for selecting.
+pub(super) fn inherit_under(inherited: &Inherited, style: &Style, primitive: Primitive, node: &Node) -> Inherited {
+    let mut under = inherited.under(style);
+    if style.selectable.is_none() && takes_press(primitive, node) {
+        under.selectable = false;
+    }
+    under
+}
+
+/// Whether a press on this element does something of its own.
+fn takes_press(primitive: Primitive, node: &Node) -> bool {
+    matches!(primitive, Primitive::Button | Primitive::Input | Primitive::Overlay)
+        || node.listeners.contains("press")
+        || node.listeners.contains("down")
 }
 
 /// Where a paragraph drew its text, which is how a pointer finds a place in it.
@@ -341,6 +361,53 @@ mod tests {
             underline: None,
             strikethrough: None,
         }
+    }
+
+    /// The node a `g-` element made with these listeners is, as the host's tree holds it.
+    fn node_listening(tag: &str, listeners: &[&str]) -> Node {
+        use crate::tree::{CREATE_ELEMENT, INSERT, LISTEN, ROOT, Tree};
+        let mut tree = Tree::new();
+        let mut batch = vec![format!("[{CREATE_ELEMENT},2,\"{tag}\"]"), format!("[{INSERT},{ROOT},2,0]")];
+        for listener in listeners {
+            batch.push(format!("[{LISTEN},2,\"{listener}\"]"));
+        }
+        tree.apply(&format!("[{}]", batch.join(",")));
+        tree.nodes.remove(&2).unwrap()
+    }
+
+    /// Whether the children of an element of this tag with these listeners and style are selectable
+    /// when everything above is.
+    fn selectable_under(tag: &str, listeners: &[&str], selectable: Option<bool>) -> bool {
+        let node = node_listening(tag, listeners);
+        let style = Style { selectable, ..Style::default() };
+        let primitive = crate::render::primitive_of(&node).unwrap();
+        let mut above = Inherited::root();
+        above.selectable = true;
+        inherit_under(&above, &style, primitive, &node).selectable
+    }
+
+    #[test]
+    fn selectability_is_inherited_and_stops_at_what_is_pressed_on_its_own() {
+        assert!(selectable_under("g-view", &[], None));
+        assert!(selectable_under("g-view", &["hover", "layout"], None));
+        assert!(selectable_under("g-scroll", &[], None));
+        assert!(!selectable_under("g-button", &[], None));
+        assert!(!selectable_under("g-input", &[], None));
+        assert!(!selectable_under("g-overlay", &[], None));
+        assert!(!selectable_under("g-view", &["press"], None));
+        assert!(!selectable_under("g-view", &["down"], None));
+    }
+
+    #[test]
+    fn a_style_can_turn_selectability_on_or_off_whatever_the_element_is() {
+        assert!(selectable_under("g-button", &[], Some(true)));
+        assert!(selectable_under("g-view", &["press"], Some(true)));
+        assert!(!selectable_under("g-view", &[], Some(false)));
+        let mut root = Inherited::root();
+        assert!(!root.selectable);
+        root.selectable = true;
+        let off = Style { selectable: Some(false), ..Style::default() };
+        assert!(!root.under(&off).selectable);
     }
 
     #[test]

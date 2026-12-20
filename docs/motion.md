@@ -22,6 +22,13 @@ The host eases `background`, `color`, `borderColor` and `opacity` towards whatev
 style says now. It does this in Rust, without running JavaScript per frame. See
 [Transitions](styles.md#transitions).
 
+## Scrolling
+
+The host animates two things in a scroller by itself, with no JavaScript per frame: a mouse wheel's notches glide to
+their target over about 150 ms, and the scrollbar fades out a second after the content stopped moving. Both ask for a
+frame from the display only while they run, so they follow its refresh rate and an idle scroller costs nothing. See
+[Scroll](primitives.md#the-wheel).
+
 ## Svelte transitions with Presence
 
 Svelte's `in:`, `out:` and `transition:` directives only work on elements, and an app

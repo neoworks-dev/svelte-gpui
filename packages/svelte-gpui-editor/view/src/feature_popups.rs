@@ -13,8 +13,8 @@ use super::Editor;
 use super::element::{FONT_FAMILY, FONT_SIZE, Layout, cursor_bounds, measure_text_width};
 use super::menu::{MENU_ROWS, Menu, MenuKind, MenuRow, Preview};
 use super::popup::{
-    GAP, Popover, ROW_HEIGHT, TEXT_SIZE, fit_to_content, markdown_element, place_vertically, popover_background,
-    popover_border,
+    GAP, Popover, ROW_HEIGHT, TEXT_SIZE, fit_to_content, line_highlights, markdown_element, place_vertically,
+    popover_background, popover_border,
 };
 use super::rename::RenameBox;
 use super::signature::SignatureSession;
@@ -214,9 +214,10 @@ fn menu_row(
         .when(selected, |line| line.bg(theme.selection))
         .child(div().flex_none().max_w(px(360.0)).truncate().text_color(title_color).child(row.title.clone()));
     if !row.detail.is_empty() {
-        line = line.child(
-            div().flex_1().min_w_0().truncate().text_size(px(12.0)).text_color(detail_color).child(row.detail.clone()),
-        );
+        let detail = StyledText::new(row.detail.clone())
+            .with_highlights(line_highlights(&row.detail, &row.detail_spans, theme));
+        line = line
+            .child(div().flex_1().min_w_0().truncate().text_size(px(12.0)).text_color(detail_color).child(detail));
     }
     line.on_mouse_down(MouseButton::Left, window.listener_for(entity, click)).into_any_element()
 }
@@ -230,10 +231,17 @@ fn preview_element(preview: &Preview, theme: &EditorTheme) -> impl IntoElement {
         .map(|(index, text)| {
             let number = format!("{:>4}", preview.first_line + index + 1);
             let is_focus = index == preview.focus;
-            let mut code = StyledText::new(if text.is_empty() { " ".to_string() } else { text.clone() });
+            let mut highlights = match preview.spans.get(index) {
+                Some(spans) => line_highlights(text, spans, theme),
+                None => Vec::new(),
+            };
             if is_focus {
-                code = code.with_highlights(focus_highlights(text, preview.columns, theme));
+                for place in focus_highlights(text, preview.columns, theme) {
+                    highlights = overlay(highlights, place);
+                }
             }
+            let code = StyledText::new(if text.is_empty() { " ".to_string() } else { text.clone() })
+                .with_highlights(highlights);
             div()
                 .flex()
                 .h(PREVIEW_LINE_HEIGHT)
@@ -247,6 +255,30 @@ fn preview_element(preview: &Preview, theme: &EditorTheme) -> impl IntoElement {
         })
         .collect();
     div().py(px(4.0)).flex().flex_col().text_size(px(12.0)).font_family(FONT_FAMILY).children(lines)
+}
+
+/// The highlights of a line with one more laid over its own: what it covers is replaced by it,
+/// and the highlights it cuts across keep what lies outside it. Highlights stay in order.
+fn overlay(
+    base: Vec<(std::ops::Range<usize>, TextHighlight)>,
+    top: (std::ops::Range<usize>, TextHighlight),
+) -> Vec<(std::ops::Range<usize>, TextHighlight)> {
+    let mut merged = Vec::new();
+    for (range, style) in base {
+        if range.end <= top.0.start || range.start >= top.0.end {
+            merged.push((range, style));
+            continue;
+        }
+        if range.start < top.0.start {
+            merged.push((range.start..top.0.start, style));
+        }
+        if range.end > top.0.end {
+            merged.push((top.0.end..range.end, style));
+        }
+    }
+    merged.push(top);
+    merged.sort_by_key(|(range, _)| range.start);
+    merged
 }
 
 /// The characters of the focused line that the place covers, in the accent colour and bold.

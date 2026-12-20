@@ -5,6 +5,7 @@ interface Built {
   above: number;
   below: number;
   anchor: string | null;
+  rowsAttribute: string | null;
 }
 
 interface Run {
@@ -16,6 +17,10 @@ interface Run {
   backAtEnd: { chat: Built; scrollRequests: number };
   toEnd: { chat: Built; scrollRequests: number; offset: number };
   tall: Built;
+  bar: { extent: string | null; origin: string | null };
+  dragged: { fixed: Built; scrollRequests: number; offset: number };
+  remeasured: { rows: number; evaluations: number };
+  scrolledByARow: { rows: number; evaluations: number };
 }
 
 let run: Run;
@@ -102,6 +107,30 @@ describe("List with rows taller than its window", () => {
   });
 });
 
+describe("List's scrollbar", () => {
+  test("is told the height of the whole list, and where the rows the host has start in it", () => {
+    // 5002 rows of 20 px.
+    expect(run.bar.extent).toBe("100040");
+    expect(run.bar.origin).toBe("0");
+  });
+
+  test("scrolls the list to where it was dragged, and builds the rows there in the same step", () => {
+    // One call to `scrollTo` is two operations, one for each axis.
+    expect(run.dragged.scrollRequests).toBe(2);
+    expect(run.dragged.offset).toBe(50000);
+    expect(run.dragged.fixed.rows).toContain("fixed 2500");
+    expect(run.dragged.fixed.rows).not.toContain("fixed 0");
+  });
+});
+
+describe("List rows drawn from a cache", () => {
+  test("tell the host their scroller holds rows, so each is kept as it was painted and moved while it scrolls", () => {
+    expect(run.opened.chat.rowsAttribute).toBe("");
+    expect(run.opened.plain.rowsAttribute).toBe("");
+    expect(run.opened.fixed.rowsAttribute).toBe("");
+  });
+});
+
 describe("List without stickToEnd", () => {
   test("keeps the content in view while rows above change height, but does not open at the end", () => {
     expect(run.opened.plain.anchor).toBe("content");
@@ -111,5 +140,18 @@ describe("List without stickToEnd", () => {
   test("with fixed rows has nothing above that can change, so it anchors nothing", () => {
     expect(run.opened.fixed.anchor).toBeNull();
     expect(run.opened.fixed.rows[0]).toBe("fixed 0");
+  });
+});
+
+describe("List rows that stay in place", () => {
+  test("do not work out their content again when another row is measured", () => {
+    expect(run.remeasured.rows).toBeGreaterThan(10);
+    expect(run.remeasured.evaluations).toBe(0);
+  });
+
+  test("do not work out their content again when the window moves by a row", () => {
+    // Only the rows that come into the window are worked out, a few at most, not all of those built.
+    expect(run.scrolledByARow.rows).toBeGreaterThan(10);
+    expect(run.scrolledByARow.evaluations).toBeLessThan(4);
   });
 });

@@ -9,6 +9,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use editor_core::vim::types::LanguageAction;
 use editor_core::{Bias, Command, Outcome, Position, Tone};
 use lsp_client::completion::{Item, parse_items};
 use lsp_client::markdown::contents_to_markdown;
@@ -564,6 +565,21 @@ impl Editor {
     }
 
     // ---- definitions
+
+    /// Runs a question vim's keys ask about the symbol at the cursor, as the app's commands do.
+    pub(super) fn ask_language_server(&mut self, action: LanguageAction, cx: &mut Context<Self>) {
+        match action {
+            LanguageAction::Definition => {
+                if let Some(head) = self.cursor() {
+                    self.go_to_definition_at(head, cx);
+                }
+            }
+            LanguageAction::References => self.find_references(cx),
+            LanguageAction::Implementation => {
+                self.go_to_cursor_with("textDocument/implementation", "Implementations", cx);
+            }
+        }
+    }
 
     /// Asks the server where the symbol at a position is defined.
     pub(super) fn go_to_definition_at(&mut self, position: Position, cx: &mut Context<Self>) {

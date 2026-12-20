@@ -3,7 +3,7 @@
 //! either not finished, not a command, or one command with everything it was given.
 
 use crate::movement::Motion;
-use crate::vim::types::{Operator, ScrollAlign, SelectionKind, TextObject};
+use crate::vim::types::{LanguageAction, Operator, ScrollAlign, SelectionKind, TextObject};
 
 /// The result of reading the keys typed so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,8 +102,6 @@ pub enum InsertAt {
     AfterCursor,
     /// `I`.
     FirstNonBlank,
-    /// `gI`.
-    LineStart,
     /// `A`.
     LineEnd,
     /// `o`.
@@ -181,6 +179,8 @@ pub enum Simple {
     VisualSwapEnds,
     /// `gv`.
     ReselectVisual,
+    /// `gd`, `gr` and `gI`: a question to the language server about the symbol at the cursor.
+    Language(LanguageAction),
     /// `q` and a register name, which starts recording a macro.
     MacroRecord(char),
     /// `@` and a register name, or `@@`, which types a macro again.
@@ -616,8 +616,10 @@ fn parse_g_simple(keys: &[String]) -> SimpleParse {
         "J" => SimpleParse::Simple(Simple::Join, 2),
         "p" => SimpleParse::Simple(Simple::Put { before: false, cursor_after: true }, 2),
         "P" => SimpleParse::Simple(Simple::Put { before: true, cursor_after: true }, 2),
-        "I" => SimpleParse::Simple(Simple::Insert(InsertAt::LineStart), 2),
         "v" => SimpleParse::Simple(Simple::ReselectVisual, 2),
+        "d" => SimpleParse::Simple(Simple::Language(LanguageAction::Definition), 2),
+        "r" => SimpleParse::Simple(Simple::Language(LanguageAction::References), 2),
+        "I" => SimpleParse::Simple(Simple::Language(LanguageAction::Implementation), 2),
         _ => SimpleParse::Invalid,
     }
 }

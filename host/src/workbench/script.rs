@@ -99,6 +99,48 @@ fn pointer_argument(argument: &str) -> Result<(f32, f32, i32), String> {
     }
 }
 
+/// A pointer step through GPUI: `mouse:X,Y` moves, `mousedown:X,Y` and `mouseup:X,Y` press and release. A
+/// third number names a button (0 left, 1 middle, 2 right): the one pressed or released, or for a move the one
+/// held down while it happens, which is what a drag is. A press can have a fourth number, how many clicks it is
+/// (`mousedown:X,Y,0,2` is the second press of a double click), and any step `,shift` last, to hold shift.
+fn pointer_event(action: &str, position: &str) -> Result<PlatformInput, String> {
+    let (position, shift) = match position.strip_suffix(",shift") {
+        Some(rest) => (rest, true),
+        None => (position, false),
+    };
+    let modifiers = gpui::Modifiers { shift, ..Default::default() };
+    let numbers: Vec<&str> = position.split(',').collect();
+    let click_count = match numbers.get(3) {
+        Some(clicks) => {
+            clicks.trim().parse::<usize>().map_err(|_| format!("cannot read {clicks:?} as a click count"))?
+        }
+        None => 1,
+    };
+    let (x, y, button) = pointer_argument(&numbers[..numbers.len().min(3)].join(","))?;
+    let held = numbers.len() == 3;
+    let button = match button {
+        1 => gpui::MouseButton::Middle,
+        2 => gpui::MouseButton::Right,
+        _ => gpui::MouseButton::Left,
+    };
+    let position = gpui::point(gpui::px(x), gpui::px(y));
+    Ok(match action {
+        "mousedown" => PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }),
+        "mouseup" => PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, modifiers, click_count }),
+        _ => PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: held.then_some(button),
+            modifiers,
+        }),
+    })
+}
+
 /// A wheel step: `wheel:X,Y:DY`, `wheel:X,Y:DX,DY` or either with `,px` last, at a window position. The
 /// deltas are lines, as a notched wheel sends, or pixels, as a touchpad does, and follow GPUI's
 /// sign: a negative one moves the content up, which scrolls down.
@@ -130,13 +172,8 @@ fn wheel_event(position: &str, argument: &str) -> Result<gpui::ScrollWheelEvent,
 }
 
 impl Workbench {
-    /// Hands GPUI an input event once this step has finished: its handlers update the workbench, which a
-    /// step is already doing.
-    fn dispatch_later(event: PlatformInput, window: &mut Window, cx: &mut Context<Self>) {
-        Self::dispatch_after(event, 0, window, cx);
-    }
-
-    /// The same, `milliseconds` after the step.
+    /// Hands GPUI an input event `milliseconds` after the step, and at once when that is none, but not
+    /// while the step runs: GPUI's handlers update the workbench, which a step is already doing.
     fn dispatch_after(event: PlatformInput, milliseconds: u64, window: &mut Window, cx: &mut Context<Self>) {
         if milliseconds == 0 {
             window.defer(cx, move |window, cx| {
@@ -192,51 +229,20 @@ impl Workbench {
             cx.notify();
             return Ok(());
         }
-        if action == "mouse" {
-            // Several positions, `x,y;x,y;…`, are a pointer travelling, one move every 8 ms. Between a
-            // `mousedown` and a `mouseup` the left button is held.
-            let pressed_button = self.pointer_held.then_some(gpui::MouseButton::Left);
+        if matches!(action, "mouse" | "mousedown" | "mouseup") {
+            // Several positions, `x,y;x,y;…`, are a pointer travelling, one move every 8 ms.
             for (index, position) in needle.split(';').enumerate() {
-                let (x, y, _) = pointer_argument(position)?;
-                let event = gpui::MouseMoveEvent {
-                    position: gpui::point(gpui::px(x), gpui::px(y)),
-                    pressed_button,
-                    modifiers: Default::default(),
-                };
-                Self::dispatch_after(PlatformInput::MouseMove(event), index as u64 * 8, window, cx);
+                let event = pointer_event(action, position)?;
+                Self::dispatch_after(event, index as u64 * 8, window, cx);
             }
             return Ok(());
         }
-        if action == "mousedown" || action == "mouseup" {
-            // The left button goes down or up at a window position, through GPUI as a real one does:
-            // `mousedown:X,Y,2` is the second press of a double click, and `mouse:` moves the pointer
-            // with the button held in between. `,shift` last holds shift, as in `mousedown:300,90,1,shift`.
-            let (needle, shift) = match needle.strip_suffix(",shift") {
-                Some(rest) => (rest, true),
-                None => (needle, false),
-            };
-            let (x, y, clicks) = pointer_argument(needle)?;
-            let (button, position) = (gpui::MouseButton::Left, gpui::point(gpui::px(x), gpui::px(y)));
-            let modifiers = gpui::Modifiers { shift, ..Default::default() };
-            self.pointer_held = action == "mousedown";
-            let event = if self.pointer_held {
-                let click_count = clicks.max(1) as usize;
-                PlatformInput::MouseDown(gpui::MouseDownEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count,
-                    first_mouse: false,
-                })
-            } else {
-                PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, modifiers, click_count: 1 })
-            };
-            Self::dispatch_later(event, window, cx);
-            return Ok(());
-        }
         if action == "wheel" {
-            let event = wheel_event(needle, argument)?;
-            Self::dispatch_later(PlatformInput::ScrollWheel(event), window, cx);
+            // Several deltas, `-1;-1;-1`, are notches in quick succession, one every 8 ms.
+            for (index, delta) in argument.split(';').enumerate() {
+                let event = wheel_event(needle, delta)?;
+                Self::dispatch_after(PlatformInput::ScrollWheel(event), index as u64 * 8, window, cx);
+            }
             return Ok(());
         }
         if matches!(action, "press" | "click" | "hover" | "unhover" | "focus" | "poke") && !argument.is_empty() {
@@ -502,6 +508,22 @@ mod tests {
 
     fn parts(action: &str, target: &str, argument: &str) -> (String, String, String) {
         (action.to_string(), target.to_string(), argument.to_string())
+    }
+
+    #[test]
+    fn a_press_step_can_be_a_double_click_with_shift_held() {
+        let PlatformInput::MouseDown(press) = pointer_event("mousedown", "80,30,0,2,shift").unwrap() else {
+            panic!("not a press");
+        };
+        assert_eq!((press.click_count, press.modifiers.shift, press.button), (2, true, gpui::MouseButton::Left));
+        let PlatformInput::MouseDown(single) = pointer_event("mousedown", "80,30").unwrap() else {
+            panic!("not a press");
+        };
+        assert_eq!((single.click_count, single.modifiers.shift), (1, false));
+        let PlatformInput::MouseMove(drag) = pointer_event("mouse", "80,30,0").unwrap() else {
+            panic!("not a move");
+        };
+        assert_eq!(drag.pressed_button, Some(gpui::MouseButton::Left));
     }
 
     #[test]

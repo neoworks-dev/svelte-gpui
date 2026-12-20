@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use editor_core::syntax::{HighlightSpan, highlight_file_text};
 use editor_core::{DocumentId, Position};
 use lsp_client::actions::{self, CodeAction};
 use lsp_client::edits::WorkspaceEdit;
@@ -24,12 +25,20 @@ pub const MENU_ROWS: usize = 10;
 /// How many lines of code are shown above and below the selected reference.
 const PREVIEW_CONTEXT: usize = 3;
 
+/// How many characters of a line a list row shows.
+const TRIMMED_LINE_CHARACTERS: usize = 160;
+
+/// Files larger than this are listed without syntax colours, so a long file does not stall the list.
+const MAX_HIGHLIGHTED_BYTES: usize = 400_000;
+
 /// The code around a place, to show beside the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preview {
     /// The line number, counted from zero, of the first line.
     pub first_line: usize,
     pub lines: Vec<String>,
+    /// The syntax highlights of each of the lines; empty when the file's language is not known.
+    pub spans: Vec<Vec<HighlightSpan>>,
     /// Which of the lines is the place itself, and the characters of it that the place covers.
     pub focus: usize,
     pub columns: (usize, usize),
@@ -42,6 +51,8 @@ pub struct LocationItem {
     pub line: usize,
     pub character: usize,
     pub text: String,
+    /// The syntax highlights of `text`, in its columns; empty when the file's language is not known.
+    pub text_spans: Vec<HighlightSpan>,
     pub preview: Preview,
 }
 
@@ -58,6 +69,8 @@ pub struct MenuRow {
     pub title: String,
     /// Dim text after the title: the code of a place, or what kind of action it is.
     pub detail: String,
+    /// The syntax highlights of `detail`, for a row whose detail is code.
+    pub detail_spans: Vec<HighlightSpan>,
     pub preview: Option<Preview>,
     /// Why the row cannot be chosen, when it cannot.
     pub disabled: Option<String>,
@@ -129,25 +142,67 @@ impl Menu {
 /// Reads the places for a list: the line each is on and the code around it. Files are read once;
 /// an open document's own text is used, so what is shown is what the person sees.
 pub fn location_items(documents: &SharedDocuments, targets: &[Target]) -> Vec<LocationItem> {
-    let mut files: HashMap<PathBuf, Option<Vec<String>>> = HashMap::new();
+    let mut files: HashMap<PathBuf, Option<SourceFile>> = HashMap::new();
     let mut items = Vec::new();
     for target in targets {
         let Some(path) = path_from_uri(&target.uri) else {
             continue;
         };
-        let lines = files.entry(path.clone()).or_insert_with(|| read_lines(documents, &path));
+        let file = files.entry(path.clone()).or_insert_with(|| read_file(documents, &path));
         let line = target.range.start.line;
-        let (text, preview) = match lines {
-            Some(lines) => (trimmed_line(lines, line), preview_of(lines, line, &target.range)),
-            None => (String::new(), Preview { first_line: line, lines: Vec::new(), focus: 0, columns: (0, 0) }),
+        let (text, text_spans, preview) = match file {
+            Some(file) => {
+                let (text, text_spans) = trimmed_line(file, line);
+                (text, text_spans, preview_of(file, line, &target.range))
+            }
+            None => {
+                let preview =
+                    Preview { first_line: line, lines: Vec::new(), spans: Vec::new(), focus: 0, columns: (0, 0) };
+                (String::new(), Vec::new(), preview)
+            }
         };
-        items.push(LocationItem { path, line, character: target.range.start.character, text, preview });
+        items.push(LocationItem {
+            path,
+            line,
+            character: target.range.start.character,
+            text,
+            text_spans,
+            preview,
+        });
     }
     items
 }
 
-/// The lines of a file, from the open document if there is one, else from the disk.
-fn read_lines(documents: &SharedDocuments, path: &Path) -> Option<Vec<String>> {
+/// A file read for a list: its lines, and the syntax highlights of each when its language is known.
+struct SourceFile {
+    lines: Vec<String>,
+    /// One entry per line, or none at all when the language is unknown or the file is too large.
+    spans: Vec<Vec<HighlightSpan>>,
+}
+
+impl SourceFile {
+    /// The highlights of a line, none when the file has none.
+    fn spans_of(&self, line: usize) -> &[HighlightSpan] {
+        match self.spans.get(line) {
+            Some(spans) => spans,
+            None => &[],
+        }
+    }
+}
+
+/// The lines of a file, from the open document if there is one, else from the disk, with their highlights.
+fn read_file(documents: &SharedDocuments, path: &Path) -> Option<SourceFile> {
+    let text = read_text(documents, path)?;
+    let mut spans = Vec::new();
+    if text.len() <= MAX_HIGHLIGHTED_BYTES {
+        spans = highlight_file_text(&text, path).unwrap_or_default();
+    }
+    let lines = text.lines().map(str::to_string).collect();
+    Some(SourceFile { lines, spans })
+}
+
+/// The text of a file, from the open document if there is one, else from the disk.
+fn read_text(documents: &SharedDocuments, path: &Path) -> Option<String> {
     let open = {
         let documents = documents.lock();
         let id = documents.find_by_path(path);
@@ -157,22 +212,40 @@ fn read_lines(documents: &SharedDocuments, path: &Path) -> Option<Vec<String>> {
         Some(text) => text,
         None => std::fs::read_to_string(path).ok()?,
     };
-    Some(text.lines().map(str::to_string).collect())
+    Some(text)
 }
 
-/// A line without its leading white space, cut short.
-fn trimmed_line(lines: &[String], line: usize) -> String {
-    let text = lines.get(line).map(|text| text.trim()).unwrap_or_default();
-    text.chars().take(160).collect()
+/// A line without its leading white space, cut short, and its highlights moved to match.
+fn trimmed_line(file: &SourceFile, line: usize) -> (String, Vec<HighlightSpan>) {
+    let Some(raw) = file.lines.get(line) else {
+        return (String::new(), Vec::new());
+    };
+    let leading = raw.chars().take_while(|character| character.is_whitespace()).count();
+    let text: String = raw.trim().chars().take(TRIMMED_LINE_CHARACTERS).collect();
+    let width = text.chars().count();
+    let mut spans = Vec::new();
+    for span in file.spans_of(line) {
+        if span.end_column <= leading || span.start_column >= leading + width {
+            continue;
+        }
+        spans.push(HighlightSpan {
+            start_column: span.start_column.saturating_sub(leading),
+            end_column: (span.end_column - leading).min(width),
+            id: span.id,
+        });
+    }
+    (text, spans)
 }
 
 /// The lines around a place.
-fn preview_of(lines: &[String], line: usize, range: &Range) -> Preview {
+fn preview_of(file: &SourceFile, line: usize, range: &Range) -> Preview {
+    let lines = &file.lines;
     let first = line.saturating_sub(PREVIEW_CONTEXT);
     let last = (line + PREVIEW_CONTEXT + 1).min(lines.len());
     let shown: Vec<String> = lines[first.min(lines.len())..last].iter().map(|text| clip(text)).collect();
+    let spans: Vec<Vec<HighlightSpan>> = (first..last).map(|row| file.spans_of(row).to_vec()).collect();
     let end = if range.end.line == line { range.end.character } else { range.start.character };
-    Preview { first_line: first, lines: shown, focus: line - first, columns: (range.start.character, end) }
+    Preview { first_line: first, lines: shown, spans, focus: line - first, columns: (range.start.character, end) }
 }
 
 /// A line cut to a length a preview can show.
@@ -305,6 +378,7 @@ impl Editor {
             .map(|item| MenuRow {
                 title: format!("{}:{}", display_path(&item.path, &base), item.line + 1),
                 detail: item.text.clone(),
+                detail_spans: item.text_spans.clone(),
                 preview: Some(item.preview.clone()),
                 disabled: None,
                 action: MenuAction::Open { path: item.path.clone(), line: item.line, character: item.character },
@@ -504,6 +578,7 @@ fn action_row(action: CodeAction) -> MenuRow {
     MenuRow {
         title,
         detail,
+        detail_spans: Vec::new(),
         preview: None,
         disabled: action.disabled.clone(),
         action: MenuAction::Run(Box::new(action)),
@@ -574,6 +649,30 @@ mod tests {
     }
 
     #[test]
+    fn places_carry_the_syntax_highlights_of_their_file() {
+        let path = scratch_file("colours.ts", "one\n  let total = 1;\nthree\n");
+        let documents = SharedDocuments::new(svelte_gpui::Emitter::default());
+        let uri = lsp_client::uri::uri_from_path(&path);
+        let items = location_items(&documents, &[target(&uri, 1, 6, 11)]);
+        // `let` is the first word of the row's text, once the indent is trimmed off.
+        let first = items[0].text_spans.first().expect("the row's code is highlighted");
+        assert_eq!((first.start_column, first.end_column), (0, 3));
+        assert_eq!(items[0].preview.spans.len(), items[0].preview.lines.len());
+        let focus = &items[0].preview.spans[items[0].preview.focus];
+        assert_eq!(focus.first().map(|span| (span.start_column, span.end_column)), Some((2, 5)));
+    }
+
+    #[test]
+    fn places_in_a_file_of_no_known_language_have_no_highlights() {
+        let path = scratch_file("plain.unknownext", "let total = 1;\n");
+        let documents = SharedDocuments::new(svelte_gpui::Emitter::default());
+        let uri = lsp_client::uri::uri_from_path(&path);
+        let items = location_items(&documents, &[target(&uri, 0, 4, 9)]);
+        assert!(items[0].text_spans.is_empty());
+        assert!(items[0].preview.spans.iter().all(Vec::is_empty));
+    }
+
+    #[test]
     fn an_open_document_is_read_as_it_is_not_as_it_was_saved() {
         let path = scratch_file("open.ts", "saved\n");
         let documents = SharedDocuments::new(svelte_gpui::Emitter::default());
@@ -601,6 +700,7 @@ mod tests {
             .map(|index| MenuRow {
                 title: index.to_string(),
                 detail: String::new(),
+                detail_spans: Vec::new(),
                 preview: None,
                 disabled: None,
                 action: MenuAction::Open { path: PathBuf::new(), line: 0, character: 0 },

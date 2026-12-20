@@ -57,6 +57,11 @@ frame, which is before the user can see anything.
 <Text style={{ opacity: window.focused ? 1 : 0.6 }}>{narrow ? "Compact" : "Wide"} layout</Text>
 ```
 
+`window.selectedText()` is not reactive: it answers, when called, with the text the pointer has selected
+(see [Selecting text](primitives.md#selecting-text)), as Ctrl+C would copy it, or an empty string. A
+context menu that offers Copy reads it as it opens, on the right press, because a left press elsewhere
+ends the selection before a click on the menu's button arrives.
+
 ## Asking things of the window
 
 | | |

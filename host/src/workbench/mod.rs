@@ -65,16 +65,24 @@ pub struct Workbench {
     frame_times: Vec<Instant>,
     /// How many frames a throughput test still wants, set by the `frames:N` step.
     frame_target: usize,
-    /// Whether a `mousedown` step has not yet been answered by a `mouseup`, so `mouse:` drags.
-    pointer_held: bool,
     /// What the left press going on has done to the selection of text.
     text_press: selection::TextPress,
     /// The selectable paragraph the pointer last moved over, and where, while a selection is dragged.
     text_over: Option<(NodeId, gpui::Point<gpui::Pixels>)>,
+    /// Where the pointer was last while a selection is dragged, and the paragraph under it: the selection
+    /// follows it on the display's next frame, as the app's pointer moves do.
+    text_drag: Option<(gpui::Point<gpui::Pixels>, Option<NodeId>)>,
+    /// Whether following `text_drag` waits for the display's next frame.
+    text_drag_pending: bool,
     /// The element the `poke:` step has changed on every tick, as hovering one would.
     poked: Option<NodeId>,
     /// The element a button was pressed on, which hears the pointer until it is released.
     captured: Option<NodeId>,
+    /// The latest pointer move not yet told to the app, and the element it is for. A mouse can
+    /// report many moves between two frames; only the last one before a frame is sent.
+    pending_move: Option<(NodeId, String)>,
+    /// Whether sending `pending_move` waits for the display's next frame.
+    move_flush_pending: bool,
     /// Whether a tick waits for the display's next frame.
     frame_tick_pending: bool,
     /// When the earliest tick waiting on a timer fires.
@@ -115,11 +123,14 @@ impl Workbench {
             queued: Vec::new(),
             frame_times: Vec::new(),
             frame_target: 0,
-            pointer_held: false,
             text_press: Default::default(),
             text_over: None,
+            text_drag: None,
+            text_drag_pending: false,
             poked: None,
             captured: None,
+            pending_move: None,
+            move_flush_pending: false,
             frame_tick_pending: false,
             timer_due: None,
             external_drag: Default::default(),
@@ -176,11 +187,12 @@ impl Workbench {
         &mut self,
         root: NodeId,
         inherited: render::Inherited,
+        row: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let tree = self.svelte.tree.clone();
         let tree = tree.borrow();
-        let painter = Painter::new(&tree, &self.interaction, Some(root));
+        let painter = Painter::new(&tree, &self.interaction, Some(root), row);
         painter.view_content(root, inherited, cx)
     }
 
@@ -216,6 +228,30 @@ impl Workbench {
             if let Some(node) = tree.nodes.get(&next) {
                 pending.extend(node.children.iter().copied());
             }
+        }
+    }
+
+    /// Has the views drawn again that hold an image waiting for one of the `finished` jobs. Images
+    /// waiting for other jobs stay waiting, and their views are left alone: during a fast scroll a
+    /// dozen rows wait at once, and drawing all of them again for each job costs whole frames.
+    fn dirty_views_waiting_for(&self, finished: &HashSet<String>, cx: &mut Context<Self>) {
+        let mut waiting = self.interaction.waiting_images.borrow_mut();
+        let ready: Vec<NodeId> =
+            waiting.iter().filter(|(_, key)| finished.contains(*key)).map(|(image, _)| *image).collect();
+        for image in &ready {
+            waiting.remove(image);
+        }
+        drop(waiting);
+        let tree = self.svelte.tree.clone();
+        let tree = tree.borrow();
+        let mut views: HashSet<NodeId> = HashSet::new();
+        for image in ready {
+            if let Some(root) = self.enclosing_view(&tree, image) {
+                views.insert(root);
+            }
+        }
+        for root in views {
+            self.dirty_view(root, cx);
         }
     }
 
@@ -321,11 +357,30 @@ impl Workbench {
                     return false;
                 };
                 handle.set_offset(point(px(-left), px(-top)));
+                self.stop_gliding(*id);
                 // A view that holds the scroller keeps what it drew until it is told otherwise.
                 self.touch(*id, cx);
                 true
             }
         }
+    }
+}
+
+thread_local! {
+    static LAST_FRAME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// With `SVELTE_GPUI_FRAMES` set, prints the time since the last frame began and what building
+/// this one's elements took. Frames that follow each other closely show what a frame costs.
+fn log_frame_gap(build_seconds: f64) {
+    if std::env::var_os("SVELTE_GPUI_FRAMES").is_none() {
+        return;
+    }
+    let now = Instant::now();
+    let previous = LAST_FRAME.with(|last| last.replace(Some(now)));
+    if let Some(previous) = previous {
+        let gap = now.duration_since(previous).as_secs_f64() * 1000.0;
+        println!("frame gap {gap:.1} ms, build {:.1} ms", build_seconds * 1000.0);
     }
 }
 
@@ -343,7 +398,7 @@ impl Render for Workbench {
         }
         let tree = self.svelte.tree.clone();
         let tree = tree.borrow();
-        let painter = Painter::new(&tree, &self.interaction, None);
+        let painter = Painter::new(&tree, &self.interaction, None, false);
         let document = painter.document(cx);
         let document = match self.error_overlay(window, cx) {
             Some(overlay) => div().size_full().relative().child(document).child(overlay).into_any_element(),
@@ -368,6 +423,7 @@ impl Render for Workbench {
                 frames.pop_front();
             }
         }
+        log_frame_gap(elapsed);
         self.stats.renders += 1;
         self.stats.render_seconds += elapsed;
         self.stats.worst_render_seconds = self.stats.worst_render_seconds.max(elapsed);

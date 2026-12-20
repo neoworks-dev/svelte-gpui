@@ -11,9 +11,11 @@ use gpui::{CursorStyle, Rgba, SharedString};
 use serde_json::Value;
 
 mod apply;
+mod fill;
 mod parse;
 
 pub use apply::apply;
+pub use fill::{Fill, mix};
 pub use parse::parse_colour;
 
 /// A size: pixels, a share of the parent, or `auto`.
@@ -80,12 +82,34 @@ impl Easing {
     }
 }
 
-/// How changes to colours and opacity ease: `transition: 150` or `{ duration, delay, easing }`.
+/// How changes to colours, opacity and scale ease: `transition: 150` or `{ duration, delay, easing, scale }`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transition {
     pub duration_ms: f32,
     pub delay_ms: f32,
     pub easing: Easing,
+    /// `easing: "spring"`: the scale overshoots and settles; colours and opacity use `ease`.
+    pub spring: bool,
+    /// The scale's own timing, when it has one: a hover colour wants 120 ms, a springy press 400.
+    pub scale: Option<Timing>,
+}
+
+/// How long and along which curve one property eases.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Timing {
+    pub duration_ms: f32,
+    pub easing: Easing,
+    pub spring: bool,
+}
+
+impl Transition {
+    /// How the scale eases: its own timing if it has one, else the transition's.
+    pub fn scale_timing(&self) -> Timing {
+        match self.scale {
+            Some(timing) => timing,
+            None => Timing { duration_ms: self.duration_ms, easing: self.easing, spring: self.spring },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -125,8 +149,11 @@ pub struct Style {
     pub clip: Option<bool>,
     /// An offset from where layout put the element, in pixels.
     pub translate: Option<(f32, f32)>,
+    /// A factor the element and everything in it are painted at, around its centre. Layout and hit
+    /// testing keep its real size, so a press or a pop moves nothing around it.
+    pub scale: Option<f32>,
     pub transition: Option<Transition>,
-    pub background: Option<Rgba>,
+    pub background: Option<Fill>,
     pub opacity: Option<f32>,
     pub border_width: Sides<Option<f32>>,
     pub border_color: Option<Rgba>,
@@ -152,6 +179,10 @@ pub struct Style {
     /// How far an element in a paragraph's lines sits above the baseline, in pixels.
     pub vertical_align: Option<f32>,
     pub cursor: Option<CursorStyle>,
+    /// Whether the pointer can select the text under this element. Inherited.
+    pub selectable: Option<bool>,
+    /// The highlight behind selected text. Inherited.
+    pub selection_color: Option<Rgba>,
     /// A factor every length under this element is multiplied by, its own included.
     pub zoom: Option<f32>,
 }
@@ -225,6 +256,7 @@ impl Style {
             absolute,
             clip,
             translate,
+            scale,
             transition,
             background,
             opacity,
@@ -246,6 +278,8 @@ impl Style {
             uppercase,
             vertical_align,
             cursor,
+            selectable,
+            selection_color,
             zoom
         );
         for side in 0..4 {

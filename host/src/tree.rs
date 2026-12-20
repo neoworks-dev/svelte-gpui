@@ -73,9 +73,9 @@ pub struct Tree {
     pub changed_elements: HashSet<NodeId>,
     /// App elements removed for good, whose ids no longer name a node.
     pub dropped_elements: Vec<NodeId>,
-    /// Selectable text (`g-text` with `selectable`) removed for good, which the window forgets the
-    /// layout of and drops from a selection.
-    pub dropped_selectable: Vec<NodeId>,
+    /// Text (`g-text`) removed for good, which the window forgets the layout of if it was selectable
+    /// and drops from a selection.
+    pub dropped_texts: Vec<NodeId>,
 }
 
 /// The tag of the node an app's own GPUI view is drawn in.
@@ -97,7 +97,7 @@ impl Tree {
             dirty_deep: HashSet::new(),
             changed_elements: HashSet::new(),
             dropped_elements: Vec::new(),
-            dropped_selectable: Vec::new(),
+            dropped_texts: Vec::new(),
         };
         tree.nodes.insert(
             ROOT,
@@ -228,7 +228,11 @@ impl Tree {
         let Some(node) = self.nodes.get_mut(&id) else {
             return;
         };
-        self.dirty_deep.insert(id);
+        if stays_on_its_element(&name) {
+            self.dirty.insert(id);
+        } else {
+            self.dirty_deep.insert(id);
+        }
         if matches!(&node.kind, Kind::Element { tag } if tag == ELEMENT_TAG) {
             self.changed_elements.insert(id);
         }
@@ -300,8 +304,8 @@ impl Tree {
                     self.dropped_elements.push(next);
                     self.changed_elements.remove(&next);
                 }
-                if node.attributes.contains_key("selectable") {
-                    self.dropped_selectable.push(next);
+                if matches!(&node.kind, Kind::Element { tag } if tag == "g-text") {
+                    self.dropped_texts.push(next);
                 }
                 pending.extend(node.children);
             }
@@ -318,6 +322,13 @@ impl Tree {
             Kind::Element { .. } => node.children.iter().map(|child| self.text_content(*child)).collect(),
         }
     }
+}
+
+/// Attributes whose change can only show in the element they are on, never in what is under it, so a
+/// change does not draw again the views below (the rows of a list, whose scroller is told its extent
+/// whenever a row is measured).
+fn stays_on_its_element(name: &str) -> bool {
+    matches!(name, "extent" | "origin" | "scrollbar" | "anchor" | "rows")
 }
 
 fn text_at(parts: &[Value], index: usize) -> String {
@@ -351,6 +362,26 @@ mod tests {
     }
 
     #[test]
+    fn a_scroller_told_its_extent_does_not_draw_the_rows_under_it_again() {
+        let mut tree = Tree::new();
+        tree.apply(&format!("[[{CREATE_ELEMENT},2,\"g-scroll\"],[{INSERT},1,2,0]]"));
+        tree.dirty.clear();
+        tree.dirty_deep.clear();
+        tree.apply(&format!("[[{SET_ATTRIBUTE},2,\"extent\",\"5000\"],[{SET_ATTRIBUTE},2,\"origin\",\"0\"]]"));
+        assert!(tree.dirty.contains(&2));
+        assert!(tree.dirty_deep.is_empty());
+    }
+
+    #[test]
+    fn a_style_on_a_scroller_still_reaches_what_is_under_it() {
+        let mut tree = Tree::new();
+        tree.apply(&format!("[[{CREATE_ELEMENT},2,\"g-scroll\"],[{INSERT},1,2,0]]"));
+        tree.dirty_deep.clear();
+        tree.apply(&format!("[[{SET_ATTRIBUTE},2,\"look\",\"{{\\\"color\\\":\\\"#fff\\\"}}\"]]"));
+        assert!(tree.dirty_deep.contains(&2));
+    }
+
+    #[test]
     fn other_primitives_are_not_app_elements() {
         let mut tree = Tree::new();
         tree.apply(&format!("[[{CREATE_ELEMENT},2,\"g-view\"],[{SET_ATTRIBUTE},2,\"look\",\"{{}}\"]]"));
@@ -366,14 +397,13 @@ mod tests {
     }
 
     #[test]
-    fn dropped_selectable_text_is_reported_for_the_window_to_forget() {
+    fn dropped_text_is_reported_for_the_window_to_forget() {
         let mut tree = Tree::new();
         tree.apply(&format!(
-            "[[{CREATE_ELEMENT},2,\"g-text\"],[{SET_ATTRIBUTE},2,\"selectable\",\"\"],[{INSERT},1,2,0],\
-             [{CREATE_ELEMENT},3,\"g-text\"],[{INSERT},1,3,0]]"
+            "[[{CREATE_ELEMENT},2,\"g-text\"],[{INSERT},1,2,0],[{CREATE_ELEMENT},3,\"g-view\"],[{INSERT},1,3,0]]"
         ));
         tree.apply(&format!("[[{REMOVE},2],[{DROP},2],[{REMOVE},3],[{DROP},3]]"));
-        assert_eq!(tree.dropped_selectable, vec![2]);
+        assert_eq!(tree.dropped_texts, vec![2]);
     }
 
     #[test]

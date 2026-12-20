@@ -26,6 +26,10 @@ pub struct Inherited {
     pub(super) line_height: Option<f32>,
     /// The zoom everything here is under. A cached view whose zoom changed is drawn again.
     pub(super) zoom: f32,
+    /// Whether the pointer can select the text here (`selectable` in a style).
+    pub(super) selectable: bool,
+    /// What selected text is highlighted with (`selectionColor`).
+    pub(super) selection: Rgba,
 }
 
 impl Inherited {
@@ -41,6 +45,8 @@ impl Inherited {
             uppercase: false,
             line_height: None,
             zoom: 1.0,
+            selectable: false,
+            selection: SELECTION,
         }
     }
 
@@ -59,6 +65,8 @@ impl Inherited {
             uppercase: style.uppercase.unwrap_or(self.uppercase),
             line_height: style.line_height.or(self.line_height.map(|height| height * own_zoom)),
             zoom: self.zoom * own_zoom,
+            selectable: style.selectable.unwrap_or(self.selectable),
+            selection: style.selection_color.unwrap_or(self.selection),
         }
     }
 }
@@ -117,7 +125,7 @@ impl Painter<'_> {
             }
         }
         // What is selected of a paragraph that can be, as a stretch of its current text.
-        let selectable = node.attributes.contains_key("selectable");
+        let selectable = inherited.selectable;
         let selected = if selectable {
             let selection = self.interaction.text_selection.borrow();
             selection.as_ref().and_then(|selection| selection.range_in(id)).map(|range| within(&text, range.clone()))
@@ -136,7 +144,7 @@ impl Painter<'_> {
             let copies: Vec<(usize, String)> = boxes.iter().map(|inline| (inline.at, inline.copy.clone())).collect();
             let mut flow = InlineFlow::new(text.clone(), runs, boxes);
             if let Some(range) = selected {
-                flow = flow.selected(range, SELECTION);
+                flow = flow.selected(range, inherited.selection);
             }
             if selectable {
                 let source = Source::Flow(flow.layout_handle());
@@ -169,7 +177,7 @@ impl Painter<'_> {
             element = element.whitespace_nowrap();
         }
         let runs = match selected {
-            Some(range) => highlight_runs(&runs, range, SELECTION),
+            Some(range) => highlight_runs(&runs, range, inherited.selection),
             None => runs,
         };
         let styled = StyledText::new(SharedString::from(text.clone())).with_runs(runs);
@@ -213,7 +221,7 @@ impl Painter<'_> {
                     let here = inherited.under(&computed.style);
                     let before = paragraph.runs.len();
                     self.flow(*child, &here, preserve, paragraph, cx);
-                    if let Some(background) = computed.style.background {
+                    if let Some(background) = computed.style.background.and_then(|fill| fill.solid()) {
                         for run in &mut paragraph.runs[before..] {
                             run.background_color = Some(Hsla::from(background));
                         }

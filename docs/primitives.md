@@ -73,7 +73,6 @@ weight, font, decoration or background. The paragraph wraps as one.
 |---|---|---|
 | `style` | `Style` | Text properties apply to this run and the runs inside it. |
 | `pre` | `boolean` | Keep spaces and line breaks as written. Otherwise runs of whitespace collapse to one space. |
-| `selectable` | `boolean` | The pointer can select the paragraph's text, see below. |
 | `onlayout` | `(l: Layout) => void` | |
 
 ```svelte
@@ -104,42 +103,51 @@ A paragraph with boxes is left-aligned, and `truncate` and `maxLines` don't appl
 
 ### Selecting text
 
-Text is not selectable unless it says so. With `selectable`, pressing and dragging selects, a double
-click selects a word, a triple click the whole paragraph, and Ctrl+C (Cmd+C on macOS) copies the
-selection to the clipboard, as a field's does. After a double click, dragging grows the selection word by
-word, and after a triple click paragraph by paragraph. Shift and a press extends the selection there is to the
-pressed point. The selection is drawn in the colour a field uses, and the pointer is the text cursor
-over it unless the style sets a `cursor`. A press anywhere else, including on text that is not
-selectable, ends the selection, and there is one at a time.
+Text cannot be selected until a style says `selectable: true`. It is a text property, so it is
+inherited like `color`: set it on the `View` around a page and every `Text` inside can be selected, as on a
+web page. Pressing and dragging selects from where the press was to the pointer, a double click selects a
+word, a triple click a paragraph (one `Text`, with its nested runs), and Ctrl+C (Cmd+C on macOS) copies
+the selection to the clipboard. After a double click, dragging grows the selection word by word, and after
+a triple click paragraph by paragraph. Shift and a press extends the selection to the pressed point. There is
+one selection in the window, and a press anywhere else, or Escape, ends it.
 
 ```svelte
-<Text selectable>Drag across this, double-click a word, or triple-click all of it.</Text>
+<View style={{ selectable: true, selectionColor: "#3b82f64d" }}>
+  <Text>Drag across this, double-click a word, or triple-click all of it.</Text>
+  <Text>The selection runs on into this paragraph, which copies on a line of its own.</Text>
+</View>
 ```
 
-**Across paragraphs.** A drag that starts in one selectable `Text` and ends in another selects the rest
-of the first, every selectable `Text` between them in document order, and the start of the last.
-Text between them that is not selectable is skipped, and not copied. Copying joins the paragraphs with
-a line break. Dragging between paragraphs, or past the last one, goes to the nearest in reading
-order: above a paragraph is its start, and below the last is its end.
+The pointer is the text cursor over selectable text, unless its style sets a `cursor`. The selection is drawn
+as a highlight behind the glyphs, in `selectionColor` (a text property too, inherited), which is the colour
+a field's selection has until it is set. A style of `selectable: false` takes it away again for what is
+inside.
 
-**What gets selected.** `selectable` is not inherited. Set it on the outermost `Text`: the `Text` runs
-nested in it are part of its paragraph and are selected with it. A `Text` inside a box in a paragraph is
-a paragraph of its own and needs its own `selectable`, and a `View` or `Button` around `Text` does not make
-it selectable. Copying gives the text as drawn (whitespace collapsed, `uppercase` applied). An inline box
-in a selection is drawn selected, and copies as its `copyText`, which `View`, `Image` and `Icon` take:
+**What stops it.** A `Button`, an `Input`, an `Overlay` and a `View` that listens for `onpress` or `ondown`
+do something with a press of their own, so what is inside them is not selectable, whatever is above them:
+a button's label is pressed, and a drag that starts on a draggable row drags it. An element like that
+can ask for it with `selectable: true` in its own style, and a link that is a pressed `View` inside a
+paragraph stays clickable.
+
+**Across paragraphs.** A drag that starts in one `Text` and ends in another selects the rest of the first,
+every selectable `Text` between them in document order, and the start of the last. Text between them that is
+not selectable is skipped, and not copied. Copying joins the paragraphs with a line break. Dragging between
+paragraphs, or past the last one, goes to the nearest in reading order: above a paragraph is its start, and
+below the last is its end.
+
+**What is copied.** The text as drawn (whitespace collapsed, `uppercase` applied). An inline box in a
+selection is drawn selected, and copies as its `copyText`, which `View`, `Image` and `Icon` take:
 `<Icon svg={star} copyText="(star)" />` copies as "(star)". A box without one copies as nothing, and the
-space around it is not doubled.
+space around it is not doubled. When a field has focus and a selection of its own, Ctrl+C copies that.
+An app reads what is selected with `window.selectedText()`, to offer Copy in a menu of its own.
 
 **Lists.** A `List` builds only the rows near the window, so rows come and go as it scrolls. A row that is
 removed leaves the selection: what was selected of the rows that are still built stays selected, and
 copies. If the row that the selection started in, or the row the pointer is in, is removed, the whole
 selection ends. A row built later, between the two ends, is not added to the selection until it changes.
 
-The press still goes on to the elements around the text, so a `Button` or a `View` with `onpress` or
-`ondown` around selectable text is pressed as it would be without: a press that is not a drag only
-starts an empty selection. A drag is a press too, so an element that reacts to `ondown` and moves, as
-a draggable one does, will also select. When a field has focus and a selection of its own, Ctrl+C
-copies that.
+A selection costs nothing while there is none. Dragging works out where the pointer is once per frame,
+like the app's own `onmove` does.
 
 ## Button
 
@@ -237,13 +245,16 @@ column or a fixed `height`.
 | `style` | `Style` | |
 | `horizontal` | `boolean` | Scroll sideways instead of down. |
 | `anchor` | `"content" \| "end"` | What the host keeps in view while it lays out. A vertical scroller only; see below. |
+| `scrollbar` | `boolean \| Scrollbar` | `false` hides the scrollbar. `{ color?, activeColor?, width? }` tints it; see below. |
+| `rows` | `boolean` | The children are rows: big, and each changing on its own. The host keeps what each row painted and moves it as the scroller scrolls; see below. A vertical scroller only. `List` sets it. |
 | `onscroll` | `(p: ScrollPosition) => void` | The offset and how far it can go: `{ x, y, maxX, maxY }`. It fires when the offset changes, and also when the content grows or shrinks and `maxY` changes with it. |
 | `onlayout` | `(l: Layout) => void` | |
+| `extent`, `origin`, `onscrollbar` | `number`, `number`, `(offset: number) => void` | For content of which only a stretch is laid out, as `List` does for a very long list: see below. |
 
 | Method | |
 |---|---|
-| `scrollTo(offset)` | Moves the top (or left) edge to `offset` pixels. |
-| `scrollBy(delta)` | Moves by `delta` pixels, down or right when positive, and stops at the ends. |
+| `scrollTo(offset)` | Moves the top (or left) edge to `offset` pixels, at once. |
+| `scrollBy(delta)` | Moves by `delta` pixels, down or right when positive, and stops at the ends. At once. |
 | `position()` | `{ x, y, maxX, maxY }`: where it is and how far it can go. |
 
 `position()` is known without an `onscroll` handler, and is right straight after `scrollTo` or `scrollBy`. Read in a
@@ -262,6 +273,42 @@ template or an effect, it updates the way state does. It reads zeros until the h
   <Scroll bind:this={scroller} style={{ flex: 1 }}>…</Scroll>
 </View>
 ```
+
+### The wheel
+
+A notch of a mouse wheel (a line delta) glides to its target over about 150 ms, easing out, instead of jumping. A
+notch that arrives while one is under way adds to where the scroller is heading, so a fast wheel runs on smoothly.
+A touchpad's deltas, which are in pixels, move the content 1:1. The host paces the glide with the display's frames,
+and an idle scroller draws nothing. With scrollers inside one another, the innermost one that can move keeps the
+wheel, and the one around it takes over when the inner one is at its end. `scrollTo`, `scrollBy`, a drag of the
+scrollbar and `anchor` all act at once and end a glide.
+
+### Scrollbar
+
+Every `Scroll` and `List` draws an overlay scrollbar: a thin rounded thumb over the edge of the content, which does
+not take room from it. It shows while the content scrolls or the pointer is within 16 px of the edge, stays a second
+after that and fades out. The thumb thickens under the pointer and can be dragged. Pressing the track puts the thumb
+there and takes hold of it, so it jumps to that place and goes on as a drag. The bar takes presses only while it is
+showing, and what it takes does not reach the content below. The thumb stands for the whole of the content, and is
+never shorter than 28 px.
+
+`scrollbar={false}` hides it. An object tints it, for a theme:
+
+```svelte
+<Scroll style={{ flex: 1 }} scrollbar={{ color: "#8b5cf6aa", activeColor: "#c4b5fd", width: 8 }}>…</Scroll>
+```
+
+| `Scrollbar` field | |
+|---|---|
+| `color` | The thumb's colour. Without one it is the text colour around the scroller, translucent, so it follows a dark or a light theme. |
+| `activeColor` | The colour while the pointer is near or holds it. By default `color` made more opaque. |
+| `width` | The thickness in pixels while idle, 6 by default. It is 4 more while the pointer is near. |
+
+A scroller that lays out only a stretch of what it scrolls, as `List` does for a list taller than the host can draw at
+once, tells the host the whole length with `extent` and where the stretch starts in it with `origin`. The thumb then
+stands for the whole, and a drag is carried out by the app, because only the app can build the content where the
+window goes: it is given `onscrollbar` with the offset to go to, counted over the whole, and without it the scroller
+goes there itself. `List` does all of it.
 
 ### Anchoring
 
@@ -287,6 +334,20 @@ place, so put what should hold still directly in it (`List` does).
 `examples/stick-to-end` is a long chat of rows of unknown height, opened at its end, with buttons that grow the last
 row and a row above the window.
 
+### Rows
+
+With `rows`, each child of the scroller that holds a few dozen elements is drawn from a cache. The host keeps what the
+child painted and moves it as the scroller scrolls, so a frame of scrolling costs the layout and the painter one
+small leaf per row that did not change, however many elements the rows hold, and a row the app changes is drawn again
+by itself. Rows are moved by whole device pixels, so their text stays as sharp as when it was drawn. `List` sets
+`rows`, and nothing else is needed for its rows to hover, press, focus, change height, show images as they load, and
+hold scrollers of their own.
+
+A child is drawn this way when its height is its content's: no `grow`, no margins, no `width`, `translate` or
+`position: "absolute"`, and the scroller does not centre or lay out sideways. It is drawn in the open when it holds an
+`Input` or a view the app's own crate draws. A row is drawn again, not moved, for as long as the pointer is over it,
+and for as long as it holds an open `Overlay`.
+
 ## List
 
 A long list of rows, built only near the window. 100,000 items cost what a screenful does.
@@ -304,6 +365,7 @@ above and below, so the host lays out their real heights at once.
 | `overscan` | `number` | How many rows past each edge are built anyway, as long as they start within a window's height of it. The default is 8. |
 | `stickToEnd` | `boolean` | Opens at the end, and stays there as items are added and rows change height, as a chat does. Scrolling up lets go of it; scrolling back to the end takes it again. Needs no `scrollToIndex` to start at the end. |
 | `style` | `Style` | Give it a bounded height, as for `Scroll`. |
+| `scrollbar` | `boolean \| Scrollbar` | As for `Scroll`. The thumb stands for the whole list, however few of its rows are built. |
 | `onscroll` | `(p: ScrollPosition) => void` | `y` counts from the top of the whole list. |
 
 | Method | |
@@ -346,6 +408,11 @@ measured. This is what lets it hold a hundred thousand chat messages:
 - **Very long lists.** The host cannot draw at millions of pixels from the top, so the list lays out a stretch of
   a million pixels at a time and moves the stretch along as you scroll. You do not see it, and `onscroll` still
   counts from the top of the whole list.
+
+- **Scrolling costs what changed, not what is built.** The rows are drawn from a cache (`Scroll`'s `rows`), so a
+  scroll frame moves what the unchanged rows painted and lays out and paints only the rows that changed, which are
+  mostly the ones just built and the one under the pointer. A list of rows of sixty elements each scrolls at the
+  cost of a list of a few.
 
 Each row's size is read with `onresize` on a view around it, so a row costs one extra measuring layer.
 

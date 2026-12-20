@@ -27,6 +27,8 @@ pub struct Document {
     /// Pixels from the top of the first line, kept here so a view that is made again starts
     /// where the last one stopped.
     pub scroll_top: f32,
+    /// Pixels the text is moved left, kept for the same reason.
+    pub scroll_left: f32,
     /// The modified state the app was last told about, so it hears of changes only.
     reported_modified: bool,
     /// Text that is shown but belongs to no file, such as one side of a diff. Its buffer is named
@@ -296,7 +298,9 @@ impl Documents {
         state.apply_default_indent(self.default_indent);
         self.next_id += 1;
         let id = self.next_id;
-        self.documents.push(Document { id, state, scroll_top: 0.0, reported_modified: false, detached: false });
+        let document =
+            Document { id, state, scroll_top: 0.0, scroll_left: 0.0, reported_modified: false, detached: false };
+        self.documents.push(document);
         id
     }
 }

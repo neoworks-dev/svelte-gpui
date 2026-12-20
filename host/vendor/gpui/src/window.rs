@@ -8,7 +8,7 @@ use crate::{
     FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, InputHandler, IsZero,
     KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    MouseMoveEvent, MouseUpEvent, PaintOperation, Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, PromptButton, PromptLevel, Quad,
     Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
     SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
@@ -664,6 +664,40 @@ pub(crate) struct DeferredDraw {
     paint_range: Range<PaintIndex>,
 }
 
+/// What a relocatable view's elements asked to be told when it moves.
+pub(crate) type RelocationHook = Rc<dyn Fn(Point<Pixels>)>;
+
+pub(crate) struct PrepaintRecording {
+    outer_clip: ContentMask<Pixels>,
+    outer_masks: Vec<ContentMask<Pixels>>,
+    start: PrepaintStateIndex,
+    hitboxes_start: usize,
+}
+
+pub(crate) struct RecordedPrepaint {
+    pub(crate) range: Range<PrepaintStateIndex>,
+    /// The hitboxes, with the view's own clips only.
+    pub(crate) hitboxes: Vec<Hitbox>,
+    pub(crate) hooks: Vec<RelocationHook>,
+    /// False when the view made something that cannot be drawn again somewhere else.
+    pub(crate) reusable: bool,
+}
+
+pub(crate) struct PaintRecording {
+    outer_clip: ContentMask<Pixels>,
+    outer_masks: Vec<ContentMask<Pixels>>,
+    outer_scene: Scene,
+    start: PaintIndex,
+}
+
+pub(crate) struct RecordedPaint {
+    pub(crate) range: Range<PaintIndex>,
+    /// What was painted, with the view's own clips only.
+    pub(crate) operations: Vec<PaintOperation>,
+    pub(crate) hooks: Vec<RelocationHook>,
+    pub(crate) reusable: bool,
+}
+
 pub(crate) struct Frame {
     pub(crate) focus: Option<FocusId>,
     pub(crate) window_active: bool,
@@ -815,6 +849,18 @@ impl Frame {
     }
 }
 
+/// Patched for svelte-gpui: how painting is scaled, as a map of device points `p ↦ p·factor + offset`,
+/// so nested scales compose into one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ElementScale {
+    factor: f32,
+    offset: Point<ScaledPixels>,
+}
+
+impl ElementScale {
+    const IDENTITY: ElementScale = ElementScale { factor: 1.0, offset: Point { x: ScaledPixels(0.0), y: ScaledPixels(0.0) } };
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
@@ -837,6 +883,8 @@ pub struct Window {
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+    /// Patched for svelte-gpui: the scales painting is under, innermost last (see `with_element_scale`).
+    pub(crate) element_scale_stack: Vec<ElementScale>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -864,6 +912,8 @@ pub struct Window {
     pub(crate) needs_present: Rc<Cell<bool>>,
     pub(crate) last_input_timestamp: Rc<Cell<Instant>>,
     pub(crate) refreshing: bool,
+    /// One list per relocatable view being recorded: what its elements asked to be told when it moves.
+    relocation_hooks: Vec<Vec<RelocationHook>>,
     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -1221,6 +1271,7 @@ impl Window {
             text_style_stack: Vec::new(),
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
+            element_scale_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
@@ -1247,6 +1298,7 @@ impl Window {
             needs_present,
             last_input_timestamp,
             refreshing: false,
+            relocation_hooks: Vec::new(),
             activation_observers: SubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -2345,6 +2397,121 @@ impl Window {
         );
     }
 
+    /// Asks to be told by how much the enclosing relocatable view (see [`AnyView::cached_relocatable`])
+    /// moved, each time it is drawn again from what it recorded at another position. For elements that
+    /// keep bounds of their own, which prepaint and paint do not refresh when the view is reused.
+    /// Does nothing outside such a view. Call it in prepaint or paint, whenever the bounds are recorded.
+    pub fn on_relocation(&mut self, hook: impl Fn(Point<Pixels>) + 'static) {
+        if let Some(hooks) = self.relocation_hooks.last_mut() {
+            hooks.push(Rc::new(hook));
+        }
+    }
+
+    /// Rounds a move to whole device pixels, so what is drawn again stays as sharp as when it was recorded.
+    pub(crate) fn snap_to_device_pixels(&self, delta: Point<Pixels>) -> Point<Pixels> {
+        let factor = self.scale_factor();
+        point(px((delta.x.0 * factor).round() / factor), px((delta.y.0 * factor).round() / factor))
+    }
+
+    fn unbounded_content_mask() -> ContentMask<Pixels> {
+        const REACH: f32 = 1_000_000.0;
+        ContentMask {
+            bounds: Bounds { origin: point(px(-REACH), px(-REACH)), size: size(px(2.0 * REACH), px(2.0 * REACH)) },
+        }
+    }
+
+    /// Starts recording a relocatable view's prepaint: its elements see no content mask of the
+    /// outside, so what is recorded holds only the view's own clips.
+    pub(crate) fn begin_prepaint_recording(&mut self) -> PrepaintRecording {
+        let outer_clip = self.content_mask();
+        self.relocation_hooks.push(Vec::new());
+        let outer_masks = mem::replace(&mut self.content_mask_stack, vec![Self::unbounded_content_mask()]);
+        PrepaintRecording {
+            outer_clip,
+            outer_masks,
+            start: self.prepaint_index(),
+            hitboxes_start: self.next_frame.hitboxes.len(),
+        }
+    }
+
+    /// Ends the recording and puts the hitboxes it made in the frame, clipped by the outside.
+    pub(crate) fn end_prepaint_recording(&mut self, recording: PrepaintRecording) -> RecordedPrepaint {
+        self.content_mask_stack = recording.outer_masks;
+        let hooks = self.relocation_hooks.pop().unwrap_or_default();
+        let end = self.prepaint_index();
+        let hitboxes = self.next_frame.hitboxes.split_off(recording.hitboxes_start);
+        self.push_relocated_hitboxes(&hitboxes, Point::default(), &recording.outer_clip);
+        let reusable = end.tooltips_index == recording.start.tooltips_index
+            && end.deferred_draws_index == recording.start.deferred_draws_index;
+        RecordedPrepaint { range: recording.start..end, hitboxes, hooks, reusable }
+    }
+
+    fn push_relocated_hitboxes(&mut self, hitboxes: &[Hitbox], delta: Point<Pixels>, clip: &ContentMask<Pixels>) {
+        for hitbox in hitboxes {
+            let mut moved = hitbox.clone();
+            moved.bounds.origin = moved.bounds.origin + delta;
+            moved.content_mask.bounds.origin = moved.content_mask.bounds.origin + delta;
+            moved.content_mask = moved.content_mask.intersect(clip);
+            if moved.bounds.intersect(&moved.content_mask.bounds).is_empty() {
+                continue;
+            }
+            self.next_frame.hitboxes.push(moved);
+        }
+    }
+
+    /// Reuses what a relocatable view prepainted, moved by `delta`. The hitboxes come from the view,
+    /// not from the last frame's list, because the view keeps them without the outside's clip.
+    pub(crate) fn reuse_prepaint_relocated(
+        &mut self,
+        mut range: Range<PrepaintStateIndex>,
+        hitboxes: &[Hitbox],
+        delta: Point<Pixels>,
+    ) {
+        range.end.hitboxes_index = range.start.hitboxes_index;
+        self.reuse_prepaint(range);
+        let clip = self.content_mask();
+        self.push_relocated_hitboxes(hitboxes, delta, &clip);
+    }
+
+    /// Starts recording a relocatable view's paint into a scene of its own, which sees no content
+    /// mask of the outside either.
+    pub(crate) fn begin_paint_recording(&mut self) -> PaintRecording {
+        let outer_clip = self.content_mask();
+        self.relocation_hooks.push(Vec::new());
+        let outer_masks = mem::replace(&mut self.content_mask_stack, vec![Self::unbounded_content_mask()]);
+        let start = self.paint_index();
+        let outer_scene = mem::take(&mut self.next_frame.scene);
+        PaintRecording { outer_clip, outer_masks, outer_scene, start }
+    }
+
+    /// Ends the recording and draws what it made into the frame, clipped by the outside.
+    pub(crate) fn end_paint_recording(&mut self, recording: PaintRecording) -> RecordedPaint {
+        self.content_mask_stack = recording.outer_masks;
+        let hooks = self.relocation_hooks.pop().unwrap_or_default();
+        let own_scene = mem::replace(&mut self.next_frame.scene, recording.outer_scene);
+        let operations = own_scene.paint_operations;
+        let clip = recording.outer_clip.scale(self.scale_factor()).bounds;
+        self.next_frame.scene.replay_relocated(&operations, Point::default(), &clip);
+        let mut end = self.paint_index();
+        end.scene_index = recording.start.scene_index;
+        let reusable = end.input_handlers_index == recording.start.input_handlers_index;
+        RecordedPaint { range: recording.start..end, operations, hooks, reusable }
+    }
+
+    /// Draws what a relocatable view painted, moved by `delta`, from the operations it kept.
+    pub(crate) fn reuse_paint_relocated(
+        &mut self,
+        mut range: Range<PaintIndex>,
+        operations: &[PaintOperation],
+        delta: Point<Pixels>,
+    ) {
+        range.end.scene_index = range.start.scene_index;
+        self.reuse_paint(range);
+        let factor = self.scale_factor();
+        let clip = self.content_mask().scale(factor).bounds;
+        self.next_frame.scene.replay_relocated(operations, delta.scale(factor), &clip);
+    }
+
     /// Push a text style onto the stack, and call a function with that style active.
     /// Use [`Window::text_style`] to get the current, combined text style. This method
     /// should only be called as part of element drawing.
@@ -2546,6 +2713,62 @@ impl Window {
         let (task, _) = cx.fetch_asset::<A>(source);
         task.now_or_never()
     }
+    /// Patched for svelte-gpui: paints what `f` paints scaled by `factor` around `center`, on top of
+    /// any scale it is already under. Only what is painted grows or shrinks: layout, hit testing and
+    /// content masks stay as they were, which is what a press or a pop needs. Text and icons are
+    /// stretched from their rasterised size while the scale is not 1. Paint phase only.
+    pub fn with_element_scale<R>(
+        &mut self,
+        center: Point<Pixels>,
+        factor: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        if (factor - 1.0).abs() < f32::EPSILON {
+            return f(self);
+        }
+        let center = center.scale(self.scale_factor());
+        let current = self.current_element_scale();
+        // p ↦ current(center + (p − center)·factor)
+        let scale = ElementScale {
+            factor: current.factor * factor,
+            offset: point(
+                ScaledPixels(current.factor * center.x.0 * (1.0 - factor) + current.offset.x.0),
+                ScaledPixels(current.factor * center.y.0 * (1.0 - factor) + current.offset.y.0),
+            ),
+        };
+        self.element_scale_stack.push(scale);
+        let result = f(self);
+        self.element_scale_stack.pop();
+        result
+    }
+
+    fn current_element_scale(&self) -> ElementScale {
+        self.element_scale_stack.last().copied().unwrap_or(ElementScale::IDENTITY)
+    }
+
+    /// Device-pixel bounds as the current element scale paints them.
+    fn scale_painted_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        let Some(scale) = self.element_scale_stack.last() else {
+            return bounds;
+        };
+        Bounds {
+            origin: point(
+                ScaledPixels(bounds.origin.x.0 * scale.factor + scale.offset.x.0),
+                ScaledPixels(bounds.origin.y.0 * scale.factor + scale.offset.y.0),
+            ),
+            size: size(
+                ScaledPixels(bounds.size.width.0 * scale.factor),
+                ScaledPixels(bounds.size.height.0 * scale.factor),
+            ),
+        }
+    }
+
+    /// The factor lengths (radii, borders, blur) are painted at under the current element scale.
+    fn painted_length_factor(&self) -> f32 {
+        self.current_element_scale().factor
+    }
+
     /// Obtain the current element offset. This method should only be called during the
     /// prepaint phase of element drawing.
     pub fn element_offset(&self) -> Point<Pixels> {
@@ -2829,16 +3052,18 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
+        let length_factor = scale_factor * self.painted_length_factor();
         let content_mask = self.content_mask();
         let opacity = self.element_opacity();
         for shadow in shadows {
             let shadow_bounds = (bounds + shadow.offset).dilate(shadow.spread_radius);
+            let bounds = self.scale_painted_bounds(shadow_bounds.scale(scale_factor));
             self.next_frame.scene.insert_primitive(Shadow {
                 order: 0,
-                blur_radius: shadow.blur_radius.scale(scale_factor),
-                bounds: shadow_bounds.scale(scale_factor),
+                blur_radius: shadow.blur_radius.scale(length_factor),
+                bounds,
                 content_mask: content_mask.scale(scale_factor),
-                corner_radii: corner_radii.scale(scale_factor),
+                corner_radii: corner_radii.scale(length_factor),
                 color: shadow.color.opacity(opacity),
             });
         }
@@ -2857,16 +3082,18 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
+        let length_factor = scale_factor * self.painted_length_factor();
         let content_mask = self.content_mask();
         let opacity = self.element_opacity();
+        let bounds = self.scale_painted_bounds(quad.bounds.scale(scale_factor));
         self.next_frame.scene.insert_primitive(Quad {
             order: 0,
-            bounds: quad.bounds.scale(scale_factor),
+            bounds,
             content_mask: content_mask.scale(scale_factor),
             background: quad.background.opacity(opacity),
             border_color: quad.border_color.opacity(opacity),
-            corner_radii: quad.corner_radii.scale(scale_factor),
-            border_widths: quad.border_widths.scale(scale_factor),
+            corner_radii: quad.corner_radii.scale(length_factor),
+            border_widths: quad.border_widths.scale(length_factor),
             border_style: quad.border_style,
         });
     }
@@ -2911,14 +3138,16 @@ impl Window {
         };
         let content_mask = self.content_mask();
         let element_opacity = self.element_opacity();
+        let length_factor = scale_factor * self.painted_length_factor();
+        let bounds = self.scale_painted_bounds(bounds.scale(scale_factor));
 
         self.next_frame.scene.insert_primitive(Underline {
             order: 0,
             pad: 0,
-            bounds: bounds.scale(scale_factor),
+            bounds,
             content_mask: content_mask.scale(scale_factor),
             color: style.color.unwrap_or_default().opacity(element_opacity),
-            thickness: style.thickness.scale(scale_factor),
+            thickness: style.thickness.scale(length_factor),
             wavy: if style.wavy { 1 } else { 0 },
         });
     }
@@ -2942,13 +3171,15 @@ impl Window {
         };
         let content_mask = self.content_mask();
         let opacity = self.element_opacity();
+        let length_factor = scale_factor * self.painted_length_factor();
+        let bounds = self.scale_painted_bounds(bounds.scale(scale_factor));
 
         self.next_frame.scene.insert_primitive(Underline {
             order: 0,
             pad: 0,
-            bounds: bounds.scale(scale_factor),
+            bounds,
             content_mask: content_mask.scale(scale_factor),
-            thickness: style.thickness.scale(scale_factor),
+            thickness: style.thickness.scale(length_factor),
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: 0,
         });
@@ -2998,10 +3229,10 @@ impl Window {
                     Ok(Some((size, Cow::Owned(bytes))))
                 })?
                 .expect("Callback above only errors or returns Some");
-            let bounds = Bounds {
+            let bounds = self.scale_painted_bounds(Bounds {
                 origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
-            };
+            });
             let content_mask = self.content_mask().scale(scale_factor);
             self.next_frame.scene.insert_primitive(MonochromeSprite {
                 order: 0,
@@ -3055,10 +3286,10 @@ impl Window {
                 })?
                 .expect("Callback above only errors or returns Some");
 
-            let bounds = Bounds {
+            let bounds = self.scale_painted_bounds(Bounds {
                 origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),
                 size: tile.bounds.size.map(Into::into),
-            };
+            });
             let content_mask = self.content_mask().scale(scale_factor);
             let opacity = self.element_opacity();
 
@@ -3124,12 +3355,13 @@ impl Window {
                 .map(|value| ScaledPixels(value.0 as f32 / SMOOTH_SVG_SCALE_FACTOR)),
         };
 
+        let svg_bounds = self.scale_painted_bounds(
+            svg_bounds.map_origin(|origin| origin.round()).map_size(|size| size.ceil()),
+        );
         self.next_frame.scene.insert_primitive(MonochromeSprite {
             order: 0,
             pad: 0,
-            bounds: svg_bounds
-                .map_origin(|origin| origin.round())
-                .map_size(|size| size.ceil()),
+            bounds: svg_bounds,
             content_mask,
             color: color.opacity(element_opacity),
             tile,
@@ -3173,16 +3405,16 @@ impl Window {
             })?
             .expect("Callback above only returns Some");
         let content_mask = self.content_mask().scale(scale_factor);
-        let corner_radii = corner_radii.scale(scale_factor);
+        let corner_radii = corner_radii.scale(scale_factor * self.painted_length_factor());
         let opacity = self.element_opacity();
+        let bounds =
+            self.scale_painted_bounds(bounds.map_origin(|origin| origin.floor()).map_size(|size| size.ceil()));
 
         self.next_frame.scene.insert_primitive(PolychromeSprite {
             order: 0,
             pad: 0,
             grayscale,
-            bounds: bounds
-                .map_origin(|origin| origin.floor())
-                .map_size(|size| size.ceil()),
+            bounds,
             content_mask,
             corner_radii,
             tile,
@@ -3312,6 +3544,13 @@ impl Window {
             .map(Into::into);
         bounds.origin += self.element_offset();
         bounds
+    }
+
+    /// The size layout gave `layout_id` before rounding it to device pixels (see
+    /// `TaffyLayoutEngine::unrounded_size`).
+    pub(crate) fn unrounded_layout_size(&self, layout_id: LayoutId) -> Size<Pixels> {
+        let scale_factor = self.scale_factor();
+        self.layout_engine.as_ref().unwrap().unrounded_size(layout_id, scale_factor)
     }
 
     /// This method should be called during `prepaint`. You can use

@@ -1,4 +1,4 @@
-//! Selecting text outside fields. A press on a `Text` with `selectable` starts a selection and
+//! Selecting text outside fields. A press on a `Text` under `selectable` starts a selection and
 //! dragging extends it, into other selectable paragraphs too; a double click takes a word and a
 //! triple click the paragraph, and dragging on grows by those. Shift extends the selection there was.
 //! The window tells the workbench where the pointer goes while the button is down
@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 
-use gpui::{Context, MouseButton, MouseMoveEvent, Pixels, Point};
+use gpui::{Context, MouseButton, MouseMoveEvent, Pixels, Point, Window};
 
 use super::Workbench;
 use crate::render::{Spot, TextSelection, Unit, changed, compare, forget, parts, resolve, unit_at};
@@ -94,22 +94,45 @@ impl Workbench {
     }
 
     /// The pointer moved anywhere in the window: while the button is held from a press on selectable
-    /// text, the end of the selection follows it, wherever it is.
-    pub(crate) fn text_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    /// text, the end of the selection follows it, wherever it is. Only the last move before a
+    /// frame is followed, so a fast mouse costs one hit test per frame.
+    pub(crate) fn text_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let over = self.text_over.take().filter(|(_, seen)| *seen == event.position).map(|(id, _)| id);
-        let Some(held) = self.interaction.text_selection.borrow().clone() else {
-            return;
-        };
-        if !held.dragging {
+        let dragging = self.interaction.text_selection.borrow().as_ref().is_some_and(|held| held.dragging);
+        if !dragging {
             return;
         }
         if event.pressed_button != Some(MouseButton::Left) {
             // The button was let go where the window did not hear it.
-            self.text_mouse_up();
+            self.text_mouse_up(cx);
             return;
         }
+        self.text_drag = Some((event.position, over));
+        if self.text_drag_pending {
+            return;
+        }
+        self.text_drag_pending = true;
+        let this = cx.weak_entity();
+        window.on_next_frame(move |_window, cx| {
+            this.update(cx, |workbench, cx| {
+                workbench.text_drag_pending = false;
+                workbench.follow_text_drag(cx);
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    /// Moves the end of the selection to where the pointer last was, if a drag is held for it.
+    fn follow_text_drag(&mut self, cx: &mut Context<Self>) {
+        let Some((position, over)) = self.text_drag.take() else {
+            return;
+        };
+        let Some(held) = self.interaction.text_selection.borrow().clone() else {
+            return;
+        };
         let nearest = held.unit == Unit::Char;
-        let Some(spot) = self.spot_at(event.position, over, nearest) else {
+        let Some(spot) = self.spot_at(position, over, nearest) else {
             return;
         };
         let Some(text) = self.interaction.texts.borrow().get(&spot.id).map(|paragraph| paragraph.text.clone()) else {
@@ -127,10 +150,34 @@ impl Workbench {
     }
 
     /// The button was released: the selection stays, and the pointer no longer moves it.
-    pub(crate) fn text_mouse_up(&mut self) {
+    pub(crate) fn text_mouse_up(&mut self, cx: &mut Context<Self>) {
         self.text_over = None;
+        self.follow_text_drag(cx);
         if let Some(selection) = self.interaction.text_selection.borrow_mut().as_mut() {
             selection.dragging = false;
+        }
+    }
+
+    /// Copies the selected text to the clipboard, unless the focused field has a selection of its own
+    /// to copy. Whether it did.
+    pub(super) fn copy_selected_paragraphs(&mut self, target: NodeId, cx: &mut Context<Self>) -> bool {
+        if target != 0 && self.is_element(target) {
+            return false;
+        }
+        if self.selected_text(target).is_some() {
+            return false;
+        }
+        let Some(text) = self.selected_paragraph_text() else {
+            return false;
+        };
+        self.write_clipboard(text, cx);
+        true
+    }
+
+    /// Ends the selection of text outside fields, if there is one.
+    pub(super) fn clear_text_selection(&mut self, cx: &mut Context<Self>) {
+        if self.interaction.text_selection.borrow().is_some() {
+            self.apply_text_selection(None, cx);
         }
     }
 
@@ -157,7 +204,7 @@ impl Workbench {
         let (gone, changed_tree) = {
             let mut tree = self.svelte.tree.borrow_mut();
             let changed = !tree.dirty.is_empty() || !tree.dirty_deep.is_empty();
-            (std::mem::take(&mut tree.dropped_selectable), changed)
+            (std::mem::take(&mut tree.dropped_texts), changed)
         };
         let held = self.interaction.text_selection.borrow().clone();
         let across = held.as_ref().is_some_and(|held| held.anchor.id != held.cursor.id);
@@ -226,5 +273,7 @@ impl Workbench {
         for id in changed(before.as_ref(), selection.as_ref()) {
             self.touch(id, cx);
         }
+        let text = self.selected_paragraph_text().unwrap_or_default();
+        *self.svelte.selected_text.borrow_mut() = text;
     }
 }
