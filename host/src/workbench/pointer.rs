@@ -1,7 +1,7 @@
 //! Hover and pointer capture: a button pressed on an element holds the pointer until
 //! it is released, wherever it goes.
 
-use gpui::Context;
+use gpui::{Context, Window};
 
 use super::Workbench;
 use crate::render::{self};
@@ -49,16 +49,50 @@ impl Workbench {
     }
 
     /// The pointer moved anywhere in the window while an element holds it.
-    pub(crate) fn captured_motion(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+    pub(crate) fn captured_motion(&mut self, event: &gpui::MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.captured else {
             return;
         };
         let detail = render::pointer_detail(id, event.position, event.modifiers, -1, 0, self);
+        self.queue_move(id, detail, window, cx);
+    }
+
+    /// Holds a pointer move for the app until the display's next frame, replacing one held for the
+    /// same element. A mouse that reports far more often than the display draws would otherwise
+    /// run the app's move handler, and lay the app out, many times for one frame. A move held for
+    /// another element is sent first, so the order between elements stays.
+    pub(crate) fn queue_move(&mut self, id: NodeId, detail: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_move.as_ref().is_some_and(|(held, _)| *held != id) {
+            self.flush_move(cx);
+        }
+        self.pending_move = Some((id, detail));
+        if self.move_flush_pending {
+            return;
+        }
+        self.move_flush_pending = true;
+        let this = cx.weak_entity();
+        window.on_next_frame(move |_window, cx| {
+            this.update(cx, |workbench, cx| {
+                workbench.move_flush_pending = false;
+                workbench.flush_move(cx);
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
+    /// Sends the held pointer move, if any. Called before anything else the pointer does, a press,
+    /// a release or the wheel, so the app hears them in the order they happened.
+    pub(crate) fn flush_move(&mut self, cx: &mut Context<Self>) {
+        let Some((id, detail)) = self.pending_move.take() else {
+            return;
+        };
         self.emit(id, "move", detail, cx);
     }
 
     /// A button was released anywhere in the window: the element holding the pointer hears it.
     pub(crate) fn release_pointer(&mut self, event: &gpui::MouseUpEvent, cx: &mut Context<Self>) {
+        self.flush_move(cx);
         let Some(id) = self.captured.take() else {
             return;
         };

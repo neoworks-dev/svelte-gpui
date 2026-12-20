@@ -33,8 +33,8 @@ pub(super) fn press_ends_focus(cx: &mut Context<Workbench>) -> AnyElement {
 /// while a button is held the window hears it outside too, and a drag must not lose its release
 /// there.
 pub(super) fn captured_pointer(cx: &mut Context<Workbench>) -> AnyElement {
-    let moved = cx.listener(|workbench, event: &MouseMoveEvent, _window, cx| {
-        workbench.captured_motion(event, cx);
+    let moved = cx.listener(|workbench, event: &MouseMoveEvent, window, cx| {
+        workbench.captured_motion(event, window, cx);
     });
     let released = cx.listener(|workbench, event: &MouseUpEvent, _window, cx| {
         workbench.release_pointer(event, cx);

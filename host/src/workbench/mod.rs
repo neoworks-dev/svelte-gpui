@@ -68,6 +68,11 @@ pub struct Workbench {
     poked: Option<NodeId>,
     /// The element a button was pressed on, which hears the pointer until it is released.
     captured: Option<NodeId>,
+    /// The latest pointer move not yet told to the app, and the element it is for. A mouse can
+    /// report many moves between two frames; only the last one before a frame is sent.
+    pending_move: Option<(NodeId, String)>,
+    /// Whether sending `pending_move` waits for the display's next frame.
+    move_flush_pending: bool,
     /// Whether a tick waits for the display's next frame.
     frame_tick_pending: bool,
     /// When the earliest tick waiting on a timer fires.
@@ -110,6 +115,8 @@ impl Workbench {
             frame_target: 0,
             poked: None,
             captured: None,
+            pending_move: None,
+            move_flush_pending: false,
             frame_tick_pending: false,
             timer_due: None,
             external_drag: Default::default(),
