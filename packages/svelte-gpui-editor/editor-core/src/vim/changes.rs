@@ -10,8 +10,8 @@ use crate::editing::edited;
 use crate::selections::Selection;
 use crate::state::EditorState;
 use crate::vim::operate::{Covered, covered_text, line_end_offset};
-use crate::vim::plan::{CursorSpec, Plan};
 use crate::vim::pattern::Pattern;
+use crate::vim::plan::{CursorSpec, Plan};
 use crate::vim::registers::{LastSearch, Register};
 use crate::vim::types::{LineRange, SelectionKind};
 

@@ -15,8 +15,10 @@ use super::completion::{Session, VISIBLE_ROWS};
 use super::element::{FONT_FAMILY, Layout, cursor_bounds, measure_text_width};
 use super::hover::Hover;
 use super::language::severity_of;
-use super::theme::{EditorTheme, mix};
+use super::theme::{EditorTheme, HighlightStyle, mix};
+use editor_core::syntax::highlight_snippet;
 use lsp_client::protocol::Severity;
+use std::ops::Range;
 use svelte_gpui::gpui::HighlightStyle as TextHighlight;
 
 pub(super) const ROW_HEIGHT: Pixels = px(24.0);
@@ -257,7 +259,7 @@ fn documentation_popover(
     let documentation = item.documentation.as_deref();
     let mut sections: Vec<AnyElement> = Vec::new();
     if let Some(detail) = item.detail.as_deref().filter(|_| documentation.is_some()) {
-        sections.push(code_block(detail, theme).into_any_element());
+        sections.push(code_block(detail, None, theme).into_any_element());
     }
     if let Some(documentation) = documentation {
         sections.push(markdown_element(&markdown::parse(documentation), theme).into_any_element());
@@ -422,13 +424,18 @@ fn block_element(block: &Block, theme: &EditorTheme) -> AnyElement {
             .text_color(theme.hint)
             .child(spans_text(spans, theme))
             .into_any_element(),
-        Block::Code { text, .. } => code_block(text, theme).into_any_element(),
+        Block::Code { text, language } => code_block(text, language.as_deref(), theme).into_any_element(),
         Block::Rule => div().h(px(1.0)).bg(popover_border(theme)).into_any_element(),
     }
 }
 
-/// Code in a block of its own, in the editor's font.
-pub(super) fn code_block(text: &str, theme: &EditorTheme) -> impl IntoElement {
+/// Code in a block of its own, in the editor's font, coloured as the editor colours `language`
+/// when that names one.
+pub(super) fn code_block(text: &str, language: Option<&str>, theme: &EditorTheme) -> impl IntoElement {
+    let mut styled = StyledText::new(text.to_string());
+    if let Some(language) = language {
+        styled = styled.with_highlights(code_highlights(text, language, theme));
+    }
     div()
         .w_full()
         .px(px(8.0))
@@ -437,7 +444,50 @@ pub(super) fn code_block(text: &str, theme: &EditorTheme) -> impl IntoElement {
         .bg(mix(theme.background, theme.foreground, 0.03))
         .font_family(FONT_FAMILY)
         .text_size(px(12.5))
-        .child(text.to_string())
+        .child(styled)
+}
+
+/// The theme's syntax colours over a snippet of code, as byte ranges of the whole text.
+fn code_highlights(text: &str, language: &str, theme: &EditorTheme) -> Vec<(Range<usize>, TextHighlight)> {
+    let Some(lines) = highlight_snippet(text, language) else {
+        return Vec::new();
+    };
+    let mut highlights = Vec::new();
+    let mut line_start = 0;
+    for (line, spans) in text.split('\n').zip(lines) {
+        for span in spans {
+            let Some(style) = theme.style_of(span.id) else {
+                continue;
+            };
+            let start = line_start + byte_of_column(line, span.start_column);
+            let end = line_start + byte_of_column(line, span.end_column);
+            if end > start {
+                highlights.push((start..end, text_highlight(style)));
+            }
+        }
+        line_start += line.len() + 1;
+    }
+    highlights
+}
+
+/// The byte a character column of a line starts at, or the line's end past its last character.
+fn byte_of_column(line: &str, column: usize) -> usize {
+    match line.char_indices().nth(column) {
+        Some((byte, _)) => byte,
+        None => line.len(),
+    }
+}
+
+/// The editor's style of a highlight as the text system's.
+fn text_highlight(style: &HighlightStyle) -> TextHighlight {
+    let mut highlight = TextHighlight { color: Some(style.color), ..TextHighlight::default() };
+    if style.bold {
+        highlight.font_weight = Some(FontWeight::BOLD);
+    }
+    if style.italic {
+        highlight.font_style = Some(FontStyle::Italic);
+    }
+    highlight
 }
 
 /// The text of some spans, with bold, italic, code and links styled.

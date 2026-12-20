@@ -374,11 +374,16 @@ fn sentence_object(buffer: &Buffer, at: Position, around: bool, count: usize) ->
     if !around {
         return Some(ObjectRange::Chars { start, end });
     }
-    let after = characters[end..].iter().take_while(|character| character.is_whitespace() && **character != '\n').count();
+    let after =
+        characters[end..].iter().take_while(|character| character.is_whitespace() && **character != '\n').count();
     if after > 0 {
         return Some(ObjectRange::Chars { start, end: end + after });
     }
-    let before = characters[..start].iter().rev().take_while(|character| character.is_whitespace() && **character != '\n').count();
+    let before = characters[..start]
+        .iter()
+        .rev()
+        .take_while(|character| character.is_whitespace() && **character != '\n')
+        .count();
     Some(ObjectRange::Chars { start: start - before, end })
 }
 
@@ -507,11 +512,17 @@ mod tests {
         assert_eq!(covered(text, at(0, 12), TextObject::Sentence, false).as_deref(), Some("Three four!"));
         assert_eq!(covered(text, at(0, 12), TextObject::Sentence, true).as_deref(), Some("Three four! "));
         assert_eq!(covered(text, at(0, 22), TextObject::Sentence, true).as_deref(), Some(" Five?"));
-        assert_eq!(covered("v1.2 is out. Yes.", at(0, 1), TextObject::Sentence, false).as_deref(), Some("v1.2 is out."));
+        assert_eq!(
+            covered("v1.2 is out. Yes.", at(0, 1), TextObject::Sentence, false).as_deref(),
+            Some("v1.2 is out.")
+        );
         assert_eq!(covered("a. b", at(0, 3), TextObject::Sentence, false).as_deref(), Some("b"));
         assert_eq!(covered("a. b", at(0, 2), TextObject::Sentence, false).as_deref(), Some(" "));
         assert_eq!(covered("a. b", at(0, 2), TextObject::Sentence, true).as_deref(), Some(" b"));
         assert_eq!(covered("First.\n\nSecond one.", at(0, 1), TextObject::Sentence, false).as_deref(), Some("First."));
-        assert_eq!(covered("Wraps over\ntwo lines. Next.", at(1, 1), TextObject::Sentence, false).as_deref(), Some("Wraps over\ntwo lines."));
+        assert_eq!(
+            covered("Wraps over\ntwo lines. Next.", at(1, 1), TextObject::Sentence, false).as_deref(),
+            Some("Wraps over\ntwo lines.")
+        );
     }
 }

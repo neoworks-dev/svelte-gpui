@@ -77,7 +77,8 @@ impl EditorState {
         if last.kind == SelectionKind::Block {
             let rows = last.start.row.abs_diff(last.end.row);
             let columns = last.start.column.abs_diff(last.end.column);
-            let head = clamp_to_line(&self.buffer, Position { row: cursor.row + rows, column: cursor.column + columns });
+            let head =
+                clamp_to_line(&self.buffer, Position { row: cursor.row + rows, column: cursor.column + columns });
             self.block = Some(crate::vim::block::Block { anchor: cursor, head, to_line_end: false, goal_column: None });
             self.block_apply();
             return Outcome { changed: true, ..Outcome::default() };

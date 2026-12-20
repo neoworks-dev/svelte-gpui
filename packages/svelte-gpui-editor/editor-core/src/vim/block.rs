@@ -151,7 +151,8 @@ impl EditorState {
                 newest = Some(list.len());
             }
             // The head sits on the side of the moving corner, so the cursor is drawn there.
-            let (anchor_column, head_column) = if block.head.column < block.anchor.column { (last, left) } else { (left, last) };
+            let (anchor_column, head_column) =
+                if block.head.column < block.anchor.column { (last, left) } else { (left, last) };
             list.push(Selection::spanning(
                 Position { row, column: anchor_column },
                 Position { row, column: head_column },

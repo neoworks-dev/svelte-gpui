@@ -125,6 +125,15 @@ impl LanguageDefinition {
     pub(super) fn is_called(&self, name: &str) -> bool {
         self.name.eq_ignore_ascii_case(name) || self.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(name))
     }
+
+    /// A file name the language is picked for, for text that has no file of its own; none for a
+    /// language known by neither an extension nor a name.
+    pub(super) fn sample_file_name(&self) -> Option<String> {
+        if let Some(extension) = self.extensions.first() {
+            return Some(format!("snippet.{extension}"));
+        }
+        self.file_names.first().map(|name| name.to_string())
+    }
 }
 
 /// Embedded scripts and styles of a Svelte file. Where the script says `lang="ts"` both

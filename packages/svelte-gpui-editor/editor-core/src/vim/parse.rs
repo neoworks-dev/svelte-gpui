@@ -535,9 +535,8 @@ fn parse_macro(keys: &[String], record: bool) -> SimpleParse {
     let Some(next) = keys.get(1) else {
         return SimpleParse::Incomplete;
     };
-    let name = typed_character(next).filter(|character| {
-        character.is_ascii_alphanumeric() || character == &'"' || (!record && character == &'@')
-    });
+    let name = typed_character(next)
+        .filter(|character| character.is_ascii_alphanumeric() || character == &'"' || (!record && character == &'@'));
     match (name, record) {
         (Some(name), true) => SimpleParse::Simple(Simple::MacroRecord(name), 2),
         (Some(name), false) => SimpleParse::Simple(Simple::MacroPlay(name), 2),
