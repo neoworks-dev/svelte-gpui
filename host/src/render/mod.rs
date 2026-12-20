@@ -341,10 +341,37 @@ impl<'a> Painter<'a> {
         } else {
             (style.height, style.min_height, style.width)
         };
+        let pixels = |dimension: Option<Dimension>| matches!(dimension, Some(Dimension::Px(_)));
         let sized_by_basis = fixed(style.basis) && nothing(main_minimum);
-        let main_ok = fixed(main) || sized_by_basis || (fills && nothing(main_minimum));
-        let cross_ok = fixed(cross) || stretches;
+        // A share, a stretch or what is left is only a size if the parent's own is known: in a
+        // parent as tall as its content, a stretched view is laid out as nothing and what it
+        // draws lands on whatever comes after it.
+        let main_ok = pixels(main)
+            || (pixels(style.basis) && nothing(main_minimum))
+            || ((fixed(main) || sized_by_basis || (fills && nothing(main_minimum)))
+                && self.definite_along(parent, parent_style.row == Some(true)));
+        let cross_ok = pixels(cross)
+            || ((fixed(cross) || stretches) && self.definite_along(parent, parent_style.row != Some(true)));
         main_ok && cross_ok
+    }
+
+    /// Whether an element's width (`horizontal`) or height is known before its content is laid
+    /// out: it is fixed, or it follows from a parent whose own size is known, up to the window.
+    fn definite_along(&self, id: NodeId, horizontal: bool) -> bool {
+        let mut current = id;
+        while current != ROOT {
+            let Some(parent) = self.tree.nodes.get(&current).and_then(|node| node.parent) else {
+                return true;
+            };
+            let style = self.computed(current).style.clone();
+            let parent_style = self.computed(parent).style.clone();
+            match length_source(&style, &parent_style, horizontal) {
+                LengthSource::Fixed => return true,
+                LengthSource::Content => return false,
+                LengthSource::Parent => current = parent,
+            }
+        }
+        true
     }
 
     /// The element as a cached view of its own, when it is big enough to be worth one and the
@@ -595,9 +622,102 @@ fn is_far_away(bounds: Bounds<gpui::Pixels>, window: (f32, f32)) -> bool {
         || f32::from(bounds.left()) > width * 2.0
 }
 
+/// Where an element's width or height comes from, before its content is laid out.
+#[derive(Debug, PartialEq)]
+enum LengthSource {
+    /// Pixels of its own.
+    Fixed,
+    /// A share of the parent, a stretch across it, or a part of what is left along it: as known as
+    /// the parent's own length.
+    Parent,
+    /// Its content, which the outer layout has to look at.
+    Content,
+}
+
+/// Where an element's length along an axis comes from, given its parent's style. `horizontal`
+/// asks for the width, otherwise the height.
+fn length_source(style: &Style, parent: &Style, horizontal: bool) -> LengthSource {
+    let own = if horizontal { style.width } else { style.height };
+    let is_pixels = |dimension: Option<Dimension>| matches!(dimension, Some(Dimension::Px(_)));
+    let is_share = |dimension: Option<Dimension>| matches!(dimension, Some(Dimension::Percent(_)));
+    if is_pixels(own) {
+        return LengthSource::Fixed;
+    }
+    if style.absolute == Some(true) {
+        return LengthSource::Content;
+    }
+    if is_share(own) {
+        return LengthSource::Parent;
+    }
+    let along_the_row = parent.row == Some(true);
+    if horizontal == along_the_row {
+        if is_pixels(style.basis) {
+            return LengthSource::Fixed;
+        }
+        if is_share(style.basis) || style.grow.unwrap_or(0.0) > 0.0 {
+            return LengthSource::Parent;
+        }
+        return LengthSource::Content;
+    }
+    if matches!(style.align_self.or(parent.align_items), None | Some(style::Align::Stretch)) {
+        return LengthSource::Parent;
+    }
+    LengthSource::Content
+}
+
 fn attribute<'a>(node: &'a Node, name: &str) -> &'a str {
     match node.attributes.get(name) {
         Some(value) => value.as_str(),
         None => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flex(row: bool) -> Style {
+        let mut style = Style::default();
+        style.row = Some(row);
+        style
+    }
+
+    #[test]
+    fn a_row_in_a_column_is_as_tall_as_its_content_and_as_wide_as_the_column() {
+        let (row, column) = (flex(true), flex(false));
+        assert_eq!(length_source(&row, &column, false), LengthSource::Content);
+        assert_eq!(length_source(&row, &column, true), LengthSource::Parent);
+    }
+
+    #[test]
+    fn what_is_left_along_a_row_follows_the_row_and_what_is_stretched_across_it_follows_its_height() {
+        let mut text = Style::default();
+        text.grow = Some(1.0);
+        let row = flex(true);
+        assert_eq!(length_source(&text, &row, true), LengthSource::Parent);
+        assert_eq!(length_source(&text, &row, false), LengthSource::Parent);
+        text.align_self = Some(style::Align::Start);
+        assert_eq!(length_source(&text, &row, false), LengthSource::Content);
+    }
+
+    #[test]
+    fn pixels_are_fixed_whatever_the_parent_is() {
+        let mut view = Style::default();
+        view.height = Some(Dimension::Px(40.0));
+        view.basis = Some(Dimension::Px(10.0));
+        assert_eq!(length_source(&view, &flex(false), false), LengthSource::Fixed);
+        view.height = None;
+        assert_eq!(length_source(&view, &flex(false), false), LengthSource::Fixed);
+        assert_eq!(length_source(&view, &flex(true), false), LengthSource::Parent);
+    }
+
+    #[test]
+    fn a_share_follows_the_parent_and_an_absolute_element_is_its_content() {
+        let mut view = Style::default();
+        view.width = Some(Dimension::Percent(50.0));
+        assert_eq!(length_source(&view, &flex(false), true), LengthSource::Parent);
+        view.width = None;
+        view.absolute = Some(true);
+        assert_eq!(length_source(&view, &flex(false), true), LengthSource::Content);
     }
 }
