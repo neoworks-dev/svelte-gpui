@@ -32,6 +32,7 @@ fn count_words(line: &str) -> usize {
 fn main() {
     let text = "the quick brown fox";
     println!("{} words", count_words(text));
+    let long = "a line wider than the view scrolls sideways: one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty END_OF_LONG_LINE";
 }
 `;
 
