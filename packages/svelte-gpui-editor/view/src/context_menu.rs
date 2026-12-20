@@ -3,19 +3,15 @@
 
 use editor_core::{Command, Position, Selection};
 use serde_json::{Value, json};
-use svelte_gpui::CommandError;
 use svelte_gpui::gpui::{Context, Pixels, Point, px};
+use svelte_gpui::CommandError;
 
 use super::Editor;
 
 impl Editor {
     /// The `contextClick` method: takes the pointer's place in window coordinates, moves the
     /// cursor there when it is outside every selection, and answers whether text is selected.
-    pub(super) fn context_click_from_app(
-        &mut self,
-        args: Value,
-        cx: &mut Context<Self>,
-    ) -> Result<Value, CommandError> {
+    pub(super) fn context_click_from_app(&mut self, args: Value, cx: &mut Context<Self>) -> Result<Value, CommandError> {
         let x = args.get(0).and_then(Value::as_f64);
         let y = args.get(1).and_then(Value::as_f64);
         let (Some(x), Some(y)) = (x, y) else {

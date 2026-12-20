@@ -81,10 +81,7 @@ fn a_rust_trait_impl_reads_trait_for_type() {
 fn rust_structs_enums_and_traits_are_scopes_but_expressions_are_not() {
     assert_eq!(scopes_at_marker("a.rs", "struct Point {\n    x: |i32,\n}\n"), ["struct Point"]);
     assert_eq!(scopes_at_marker("a.rs", "enum Shape {\n    Circle(|f64),\n}\n"), ["enum Shape"]);
-    assert_eq!(
-        scopes_at_marker("a.rs", "trait Draw {\n    fn draw(&self) { |paint() }\n}\n"),
-        ["trait Draw", "function draw"]
-    );
+    assert_eq!(scopes_at_marker("a.rs", "trait Draw {\n    fn draw(&self) { |paint() }\n}\n"), ["trait Draw", "function draw"]);
     let construction = "fn make() -> Point {\n    Point { x: |1 }\n}\n";
     assert_eq!(scopes_at_marker("a.rs", construction), ["function make"]);
 }

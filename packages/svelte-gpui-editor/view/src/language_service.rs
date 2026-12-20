@@ -81,14 +81,8 @@ pub trait LanguageService: Send + Sync {
 
     /// Sends a request about a place in a document, with `extra` added to its params. Returns
     /// none when no server has the document open, and then the reply never runs.
-    fn request_at(
-        &self,
-        document: DocumentId,
-        at: Position,
-        method: &str,
-        extra: Value,
-        reply: Reply,
-    ) -> Option<Pending>;
+    fn request_at(&self, document: DocumentId, at: Position, method: &str, extra: Value, reply: Reply)
+    -> Option<Pending>;
 
     /// Sends a request that is not about a place, such as resolving a completion item, to the
     /// server of a document.
