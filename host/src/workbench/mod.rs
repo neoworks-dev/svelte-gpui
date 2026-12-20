@@ -344,6 +344,24 @@ impl Workbench {
     }
 }
 
+thread_local! {
+    static LAST_FRAME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// With `SVELTE_GPUI_FRAMES` set, prints the time since the last frame began and what building
+/// this one's elements took. Frames that follow each other closely show what a frame costs.
+fn log_frame_gap(build_seconds: f64) {
+    if std::env::var_os("SVELTE_GPUI_FRAMES").is_none() {
+        return;
+    }
+    let now = Instant::now();
+    let previous = LAST_FRAME.with(|last| last.replace(Some(now)));
+    if let Some(previous) = previous {
+        let gap = now.duration_since(previous).as_secs_f64() * 1000.0;
+        println!("frame gap {gap:.1} ms, build {:.1} ms", build_seconds * 1000.0);
+    }
+}
+
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let started = Instant::now();
@@ -383,6 +401,7 @@ impl Render for Workbench {
                 frames.pop_front();
             }
         }
+        log_frame_gap(elapsed);
         self.stats.renders += 1;
         self.stats.render_seconds += elapsed;
         self.stats.worst_render_seconds = self.stats.worst_render_seconds.max(elapsed);
