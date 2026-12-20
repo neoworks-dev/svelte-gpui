@@ -19,6 +19,7 @@ use svelte_gpui::gpui::{
 };
 
 use super::Editor;
+use super::hscroll::pointer_x_in_text;
 use super::indent_paint::{self, GuideLine};
 use super::jump_paint::{self, JumpPaint};
 use super::minimap::{self, MinimapPaint};
@@ -38,7 +39,7 @@ pub const FONT_FAMILY: &str = "DejaVu Sans Mono";
 pub const FONT_SIZE: Pixels = px(14.0);
 /// Space on each side of the line numbers.
 const GUTTER_PADDING: Pixels = px(16.0);
-const CURSOR_WIDTH: Pixels = px(2.0);
+pub(super) const CURSOR_WIDTH: Pixels = px(2.0);
 /// How wide a selected line ending is drawn.
 pub(super) const LINE_ENDING_WIDTH: Pixels = px(7.0);
 
@@ -74,8 +75,18 @@ const LABEL_FONT_SIZE: Pixels = px(12.0);
 /// and the cursor kept in view.
 pub struct Layout {
     pub bounds: Bounds<Pixels>,
-    /// Where the text starts, right of the gutter.
+    /// Where the text starts: right of the gutter, less how far it is scrolled sideways, so it is
+    /// left of the gutter's edge once it is. Everything painted in text coordinates counts from here.
     pub text_left: Pixels,
+    /// The left edge of the area the text is drawn in, right of the gutter, whatever the scroll.
+    pub text_area_left: Pixels,
+    /// The right edge of that area: the view's, less the minimap.
+    pub text_right: Pixels,
+    /// How far the text is scrolled sideways in this frame.
+    pub scroll_left: Pixels,
+    /// How far right of the text's start the furthest thing on a drawn row ends, which bounds
+    /// the sideways scroll.
+    pub widest_line: Pixels,
     /// The first display row drawn, and the y of its top, which is above `bounds` while it is
     /// scrolled partly out.
     pub first_display_row: usize,
@@ -227,8 +238,9 @@ impl Layout {
         let rows_down = self.index_at(point.y);
         match self.rows.get(rows_down) {
             Some(VisibleRow::Text(line)) => {
-                let in_line =
-                    svelte_gpui::gpui::point(point.x - self.text_left, point.y - self.top_of_index(rows_down));
+                let x_in_text =
+                    pointer_x_in_text(f32::from(point.x), f32::from(self.text_area_left), f32::from(self.scroll_left));
+                let in_line = svelte_gpui::gpui::point(px(x_in_text), point.y - self.top_of_index(rows_down));
                 let offset = line.offset_at(in_line);
                 Position { row: line.row, column: line.display.column_at(offset) }
             }
@@ -256,7 +268,7 @@ impl Layout {
             return false;
         };
         let piece = line.piece_at(point.y - self.top_of_index(index));
-        point.x >= self.text_left && point.x <= self.text_left + line.piece_width(piece)
+        point.x >= self.text_area_left && point.x <= self.text_left + line.piece_width(piece)
     }
 
     /// The y of the top of the drawn display row at `index` (counted from the first drawn).
@@ -348,6 +360,10 @@ pub struct Frame {
     label: Option<SideLabel>,
     rows: Vec<PaintedRow>,
     gutter_width: Pixels,
+    /// Where the rows' text starts, which is left of the gutter's edge while it is scrolled sideways.
+    text_left: Pixels,
+    /// Where the text is drawn and nothing else: right of the gutter, left of the minimap.
+    text_area: Bounds<Pixels>,
     /// Behind the text: the parts of selections in view.
     selections: Vec<Bounds<Pixels>>,
     /// Behind the text: the ranges decorations colour.
@@ -383,6 +399,8 @@ impl Frame {
             label: None,
             rows: Vec::new(),
             gutter_width: px(0.0),
+            text_left: px(0.0),
+            text_area: Bounds::default(),
             selections: Vec::new(),
             range_backgrounds: Vec::new(),
             guides: Vec::new(),
@@ -457,7 +475,7 @@ impl Element for EditorElement {
         let minimap_width = editor.minimap_width;
         let furthest_scroll = editor.furthest_scroll();
         let mut own_bounds = bounds;
-        let mut companion = None;
+        let mut companion_side = None;
         let mut own_label = None;
         if let Some(companion_id) = editor.companion {
             let (mut left, right) = split_bounds(bounds);
@@ -472,10 +490,69 @@ impl Element for EditorElement {
                     Some(SideLabel { band: left_band, shaped: shape_label(window, old_label, theme.hint) });
                 own_label = Some(SideLabel { band: right_band, shaped: shape_label(window, new_label, theme.hint) });
             }
-            companion = editor.read_document(companion_id, |state| {
-                let (_, mut frame) = build_frame(
+            companion_side = Some((companion_id, left, companion_label));
+        }
+        // Side by side, each half is too narrow to give a strip of it to the minimap. The two
+        // sides scroll row for row, which rows of their own heights would break, so neither
+        // wraps or measures its lines.
+        let wants_minimap = companion_side.is_none();
+        let mut reserved_right = px(0.0);
+        if wants_minimap && let Some(strip) = minimap::strip_bounds(own_bounds, minimap_width) {
+            reserved_right = strip.size.width;
+        }
+        let build_own = |window: &mut Window, scroll_left: Pixels| {
+            let mut measuring = None;
+            if wants_minimap {
+                measuring = Some(Measuring { heights: &editor.line_heights, wraps: editor.wrap, reserved_right });
+            }
+            editor.read(|state| {
+                let (mut layout, mut frame) = build_frame(
                     state,
                     scroll_top,
+                    scroll_left,
+                    own_bounds,
+                    window,
+                    &theme,
+                    &status,
+                    options,
+                    jump,
+                    &sources,
+                    true,
+                    measuring,
+                    line_numbers,
+                );
+                if wants_minimap {
+                    attach_minimap(&mut layout, &mut frame, state, minimap_width, scroll_top, furthest_scroll);
+                }
+                (layout, frame)
+            })
+        };
+        // How far the text is scrolled sideways is only known once its lines have been shaped, so a
+        // frame that wants another offset is built again with it.
+        let mut scroll_left = editor.scroll_left;
+        if editor.wrap {
+            scroll_left = px(0.0);
+        }
+        let head = editor.read(|state| state.selections().newest().head);
+        let mut built = build_own(window, scroll_left);
+        let mut cursor_revealed = false;
+        if let Some((layout, _)) = &built {
+            let (wanted, revealed) = editor.scroll_left_wanted(layout, head);
+            cursor_revealed = revealed;
+            if wanted != scroll_left {
+                scroll_left = wanted;
+                built = build_own(window, scroll_left);
+            }
+        }
+        let Some((layout, mut frame)) = built else {
+            return Frame::empty(theme);
+        };
+        if let Some((companion_id, left, companion_label)) = companion_side {
+            frame.companion = editor.read_document(companion_id, |state| {
+                let (_, mut companion) = build_frame(
+                    state,
+                    scroll_top,
+                    scroll_left,
                     left,
                     window,
                     &theme,
@@ -487,49 +564,19 @@ impl Element for EditorElement {
                     None,
                     line_numbers,
                 );
-                frame.label = companion_label;
-                Box::new(frame)
+                companion.label = companion_label;
+                Box::new(companion)
             });
         }
-        // Side by side, each half is too narrow to give a strip of it to the minimap. The two
-        // sides scroll row for row, which rows of their own heights would break, so neither
-        // wraps or measures its lines.
-        let wants_minimap = companion.is_none();
-        let mut measuring = None;
-        if wants_minimap {
-            let mut reserved_right = px(0.0);
-            if let Some(strip) = minimap::strip_bounds(own_bounds, minimap_width) {
-                reserved_right = strip.size.width;
-            }
-            measuring = Some(Measuring { heights: &editor.line_heights, wraps: editor.wrap, reserved_right });
-        }
-        let built = editor.read(|state| {
-            let (mut layout, mut frame) = build_frame(
-                state,
-                scroll_top,
-                own_bounds,
-                window,
-                &theme,
-                &status,
-                options,
-                jump,
-                &sources,
-                true,
-                measuring,
-                line_numbers,
-            );
-            if wants_minimap {
-                attach_minimap(&mut layout, &mut frame, state, minimap_width, scroll_top, furthest_scroll);
-            }
-            (layout, frame)
-        });
-        let Some((layout, mut frame)) = built else {
-            return Frame::empty(theme);
-        };
-        frame.companion = companion;
         frame.label = own_label;
         let entity = self.editor.clone();
         let popovers = self.editor.update(cx, |editor, cx| {
+            if editor.scroll_left != scroll_left {
+                editor.set_scroll_left(scroll_left);
+            }
+            if cursor_revealed {
+                editor.reveal_cursor_sideways = false;
+            }
             let popovers = popup::build(&entity, editor, &layout, &theme, bounds, window, cx);
             editor.layout = Some(layout);
             editor.report_places();
@@ -590,60 +637,75 @@ fn paint_frame(frame: &Frame, focused: bool, window: &mut Window, cx: &mut App) 
             if let Some(tint) = row.tint {
                 window.paint_quad(fill(line, tint));
             }
-            for (span, color) in &row.emphasis {
-                window.paint_quad(fill(*span, *color));
-            }
             if row.is_cursor_row {
                 window.paint_quad(fill(line, theme.current_line));
             }
         }
-        indent_paint::paint_guides(&frame.guides, theme, window);
-        for (range, color) in &frame.range_backgrounds {
-            window.paint_quad(fill(*range, *color));
-        }
-        for selection in &frame.selections {
-            window.paint_quad(fill(*selection, theme.selection));
-        }
-        jump_paint::paint_behind_text(&frame.jump, theme, window);
-        vim_paint::paint_behind_text(&frame.vim, theme, focused, window);
+        // The gutter stays where it is while the text moves sideways under its edge.
         for mark in &frame.gutter_marks {
             paint_gutter_mark(mark, window, cx);
         }
-        let text_left = bounds.left() + frame.gutter_width;
         for row in &frame.rows {
             // A wrapped line's number stands beside its first piece.
             if let Some((number, number_left)) = &row.number {
                 let _ = number.paint(point(*number_left, row.top), row.piece_height, window, cx);
             }
-            let _ = row.text.paint(point(text_left, row.top), row.piece_height, TextAlign::Left, None, window, cx);
         }
-        for line_end in &frame.line_ends {
-            let _ = line_end.shaped.paint(line_end.origin, line_end.height, window, cx);
-        }
-        for underline in &frame.decoration_underlines {
-            let style = UnderlineStyle {
-                thickness: DECORATION_UNDERLINE_THICKNESS,
-                color: Some(underline.color),
-                wavy: underline.wavy,
-            };
-            window.paint_underline(underline.origin, underline.width, &style);
-        }
-        for underline in &frame.underlines {
-            window.paint_quad(fill(*underline, theme.foreground));
-        }
-        let mut cursor_color = theme.cursor;
-        if !focused {
-            cursor_color.a = 0.4;
-        }
-        for cursor in &frame.cursors {
-            window.paint_quad(fill(*cursor, cursor_color));
-        }
-        jump_paint::paint_over_text(&frame.jump, theme, window, cx);
+        window.with_content_mask(Some(ContentMask { bounds: frame.text_area }), |window| {
+            paint_text_area(frame, focused, window, cx)
+        });
         if let Some(minimap) = &frame.minimap {
             minimap::paint(minimap, theme, window);
         }
         vim_paint::paint_command_line(&frame.vim, theme, window, cx);
     });
+}
+
+/// Paints everything that is in text coordinates, so it moves when the text is scrolled sideways:
+/// what goes behind the text, the text, what is drawn under and after it, and the cursors. The
+/// caller clips it to the text area, so none of it reaches over the gutter.
+fn paint_text_area(frame: &Frame, focused: bool, window: &mut Window, cx: &mut App) {
+    let theme = &frame.theme;
+    for row in &frame.rows {
+        for (span, color) in &row.emphasis {
+            window.paint_quad(fill(*span, *color));
+        }
+    }
+    indent_paint::paint_guides(&frame.guides, theme, window);
+    for (range, color) in &frame.range_backgrounds {
+        window.paint_quad(fill(*range, *color));
+    }
+    for selection in &frame.selections {
+        window.paint_quad(fill(*selection, theme.selection));
+    }
+    jump_paint::paint_behind_text(&frame.jump, theme, window);
+    vim_paint::paint_behind_text(&frame.vim, theme, focused, window);
+    for row in &frame.rows {
+        let origin = point(frame.text_left, row.top);
+        let _ = row.text.paint(origin, row.piece_height, TextAlign::Left, None, window, cx);
+    }
+    for line_end in &frame.line_ends {
+        let _ = line_end.shaped.paint(line_end.origin, line_end.height, window, cx);
+    }
+    for underline in &frame.decoration_underlines {
+        let style = UnderlineStyle {
+            thickness: DECORATION_UNDERLINE_THICKNESS,
+            color: Some(underline.color),
+            wavy: underline.wavy,
+        };
+        window.paint_underline(underline.origin, underline.width, &style);
+    }
+    for underline in &frame.underlines {
+        window.paint_quad(fill(*underline, theme.foreground));
+    }
+    let mut cursor_color = theme.cursor;
+    if !focused {
+        cursor_color.a = 0.4;
+    }
+    for cursor in &frame.cursors {
+        window.paint_quad(fill(*cursor, cursor_color));
+    }
+    jump_paint::paint_over_text(&frame.jump, theme, window, cx);
 }
 
 /// Takes the band a side's name is drawn in off the top of the side's box: answers the band, and
@@ -770,13 +832,14 @@ fn block_map(blocks: &[PlacedBlock]) -> BlockMap {
 }
 
 /// Shapes the rows in view, coloured by their syntax, and works out where the selections,
-/// cursors and decorations are drawn, for a state scrolled to `scroll_top` in a box of `bounds`.
-/// Also gives the layout the pointer is mapped through. A frame that is not `active`, such as the
+/// cursors and decorations are drawn, for a state scrolled to `scroll_top` and `scroll_left` in a box
+/// of `bounds`. Also gives the layout the pointer is mapped through. A frame that is not `active`, such as the
 /// old side of a side-by-side diff, has no cursors or selections, only the text and its decorations.
 #[allow(clippy::too_many_arguments)]
 fn build_frame(
     state: &EditorState,
     scroll_top: Pixels,
+    scroll_left: Pixels,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     theme: &EditorTheme,
@@ -796,7 +859,12 @@ fn build_frame(
     if line_numbers {
         gutter_width = digit_width + GUTTER_PADDING * 2.0;
     }
-    let text_left = bounds.left() + gutter_width;
+    let text_area_left = bounds.left() + gutter_width;
+    let text_left = text_area_left - scroll_left;
+    let mut text_right = bounds.right();
+    if let Some(measuring) = &measuring {
+        text_right -= measuring.reserved_right;
+    }
 
     let blocks = state.decoration_blocks_for(sources);
     let blocks_map = block_map(&blocks);
@@ -804,7 +872,7 @@ fn build_frame(
     let mut row_layout = RowLayout::new(blocks_map.total_rows(line_count));
     if let Some(measuring) = measuring {
         if measuring.wraps {
-            wrap_width = Some(wrap::wrap_width(bounds.right() - measuring.reserved_right - text_left));
+            wrap_width = Some(wrap::wrap_width(text_right - text_area_left));
         }
         if wrap_width.is_some() || theme.has_own_fonts() {
             let shaping = LineShaping { theme, wrap_width };
@@ -899,9 +967,14 @@ fn build_frame(
     }
 
     let keyed = keyed_blocks(&blocks, &blocks_map);
+    let widest_line = widest_drawn(&painted_rows, &line_ends, text_left);
     let layout = Layout {
         bounds,
         text_left,
+        text_area_left,
+        text_right,
+        scroll_left,
+        widest_line,
         first_display_row,
         first_row_top,
         blocks: blocks_map,
@@ -942,6 +1015,8 @@ fn build_frame(
         label: None,
         rows: painted_rows,
         gutter_width,
+        text_left,
+        text_area: Bounds::from_corners(point(text_area_left, bounds.top()), point(text_right, bounds.bottom())),
         selections,
         range_backgrounds,
         guides,
@@ -957,6 +1032,19 @@ fn build_frame(
         prepaint_took: std::time::Duration::ZERO,
     };
     (layout, frame)
+}
+
+/// How far right of the text's start the furthest of the drawn rows ends: the text itself, or
+/// what is added after it.
+fn widest_drawn(rows: &[PaintedRow], line_ends: &[LineEndPaint], text_left: Pixels) -> Pixels {
+    let mut widest = px(0.0);
+    for row in rows {
+        widest = widest.max(row.text.unwrapped_layout.width);
+    }
+    for line_end in line_ends {
+        widest = widest.max(line_end.origin.x - text_left + line_end.shaped.width);
+    }
+    widest
 }
 
 /// The blocks that have a key, with the display rows each covers.

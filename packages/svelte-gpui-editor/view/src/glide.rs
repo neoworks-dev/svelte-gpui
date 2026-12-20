@@ -7,6 +7,7 @@ use std::time::Instant;
 use svelte_gpui::gpui::{Context, Pixels, ScrollDelta, Window, px};
 
 use super::Editor;
+use super::hscroll::{WHEEL_NOTCH, shifted_delta};
 use super::rows::{ROW_HEIGHT, RowLayout};
 use super::smooth_scroll::{ScrollAnimation, glide_start, logging_enabled};
 
@@ -42,15 +43,26 @@ impl Editor {
     }
 
     /// Scrolls for the wheel. A notch glides one step further than where the view is going, and a
-    /// trackpad's pixels move the view at once.
-    pub(super) fn wheel_scrolled(&mut self, delta: ScrollDelta) {
-        match delta {
+    /// trackpad's pixels move the view at once. Sideways movement, or the vertical wheel with Shift
+    /// held, moves the text sideways at once.
+    pub(super) fn wheel_scrolled(&mut self, delta: ScrollDelta, shift: bool) {
+        // Whatever the wheel does, the person is looking where they scrolled to, not at the cursor.
+        self.reveal_cursor_sideways = false;
+        match shifted_delta(delta, shift) {
             ScrollDelta::Pixels(pixels) => {
+                self.scroll_sideways_by(pixels.x);
+                if pixels.y == px(0.0) {
+                    return;
+                }
                 self.scroll_animation = None;
                 let target = self.clamp_scroll(self.scroll_top - pixels.y);
                 self.set_scroll_top(target);
             }
             ScrollDelta::Lines(lines) => {
+                self.scroll_sideways_by(WHEEL_NOTCH * lines.x);
+                if lines.y == 0.0 {
+                    return;
+                }
                 // A notch scrolls by lines of the default height, whatever the rows' own heights.
                 let target = self.clamp_scroll(self.scroll_target() - ROW_HEIGHT * lines.y);
                 self.scroll_to(target, px(0.0));
