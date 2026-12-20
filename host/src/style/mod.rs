@@ -179,6 +179,10 @@ pub struct Style {
     /// How far an element in a paragraph's lines sits above the baseline, in pixels.
     pub vertical_align: Option<f32>,
     pub cursor: Option<CursorStyle>,
+    /// Whether the pointer can select the text under this element. Inherited.
+    pub selectable: Option<bool>,
+    /// The highlight behind selected text. Inherited.
+    pub selection_color: Option<Rgba>,
     /// A factor every length under this element is multiplied by, its own included.
     pub zoom: Option<f32>,
 }
@@ -274,6 +278,8 @@ impl Style {
             uppercase,
             vertical_align,
             cursor,
+            selectable,
+            selection_color,
             zoom
         );
         for side in 0..4 {

@@ -25,7 +25,7 @@ A step is `ACTION:TARGET[:ARGUMENT]`. The target is one of:
 | `press:TARGET` (or `click:`) | Presses the nearest element at or above the target that listens for `press`. Focus moves as it does for a real press: to the nearest element at or above the target that takes it, or to nothing, unless an element above the target has `keepFocus`. |
 | `hover:TARGET`, `unhover:TARGET` | The pointer enters or leaves the nearest element at or above the target that listens for `hover`. |
 | `mouse:X,Y` | Moves the pointer to a window position through GPUI, as a real one does: whatever is under it is hovered, with the `hover` style and `onhover` it has, and the one it left is not. Several positions, `mouse:X,Y;X,Y;X,Y`, are a pointer travelling, a move every 8 ms. It takes no target, and it hovers what `hover:` cannot, an element that eases but has no `onhover`. A third number, `mouse:X,Y,0`, is a button held down during the move (0 left, 1 middle, 2 right), which is what a drag is. |
-| `mousedown:X,Y`, `mouseup:X,Y` | The left button pressed and released at a window position, through GPUI, so what GPUI does with a press happens: a scrollbar takes hold, `onpress` fires on release. A third number names another button. Unlike `down:` and `up:`, they need no target and reach the elements as a real press would. |
+| `mousedown:X,Y`, `mouseup:X,Y` | The left button pressed and released at a window position, through GPUI, so what GPUI does with a press happens: a scrollbar takes hold, `onpress` fires on release. A third number names another button, and a fourth, on a press, how many clicks it is: `mousedown:80,30,0,2` is a double click and `,3` a triple. `,shift` last holds shift, as in `mousedown:150,157,0,1,shift`. Unlike `down:` and `up:`, they need no target and reach the elements as a real press would. A drag that selects text is `mousedown:80,30`, `mouse:80,30,0;330,52,0`, `mouseup:330,52`. |
 | `wheel:X,Y:DY`, `wheel:X,Y:DX,DY` | A mouse wheel at a window position, through GPUI. The deltas are in lines, as a notched wheel sends them, and negative ones scroll down: `wheel:300,200:-3` is three lines, which glide to their place as a notch does. `,px` last (`wheel:300,200:0,-30,px`) makes them pixels, as a touchpad sends them, and they move at once. Several deltas, `wheel:300,200:-1;-1;-1`, are notches in quick succession, one every 8 ms. |
 | `focus:TARGET` | Gives focus to the nearest element at or above the target that can take it. |
 | `type:TARGET:TEXT` | Focuses it and types the text, one key at a time. On a view the app's crate draws (`g-element`), the keys go through GPUI to the view, as a keyboard's do. |
@@ -106,6 +106,11 @@ run ends, so runs can go side by side and nothing on the real monitors moves or 
 keyboard. The host's log goes to `/tmp/svelte-gpui-shot-<output>.log`. Make `SECONDS` long
 enough for every step to run: about one second per step, plus one. `offscreen-view` shows
 the newest output in a VNC viewer, read-only unless given `--interactive`.
+
+The offscreen display has no keyboard or pointer, so no window on it has input focus, and GPUI
+only offers a clipboard to other programs from a focused window. A copy there never reaches the system
+clipboard: `wl-paste` says "Nothing is copied". To check a copy, run with `SVELTE_GPUI_TRACE=1`, which logs
+`clipboard write: "…"` for each, or have the app call `clipboard.read()` after it.
 
 `HOST` runs another executable instead of `svelte-gpui`: an app's own Rust binary, or a
 packaged one. A `BUNDLE` of `-` passes no `--bundle`, for an app that

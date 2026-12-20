@@ -10,6 +10,8 @@ export interface ImageProps {
   /** How the image fills its box. */
   fit?: "contain" | "cover" | "fill";
   style?: Style;
+  /** What copying selected text that holds this image gives for it, when it is inside a `Text`. */
+  copyText?: string;
   onload?: () => void;
   onerror?: () => void;
 }
@@ -20,6 +22,7 @@ export default definePrimitive<ImageProps, object>(
     attributes(props, element) {
       put(element, "src", props.src);
       put(element, "fit", props.fit);
+      put(element, "copytext", props.copyText);
       put(element, "look", encode(props.style));
     },
     listeners: [

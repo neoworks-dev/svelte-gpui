@@ -42,14 +42,14 @@ Full docs: `docs/` in the svelte-gpui repo. Start at `docs/README.md`. The types
 
 | Component | Key props | Methods |
 |---|---|---|
-| `View` | `style hover active focus focusable keepFocus onpress onhover ondown buttons onmove onup onwheel onlayout onresize onkey onfocus onblur ondragenter ondragover ondragleave ondrop` | `focus()`, `blur()` |
-| `Text` | `style pre onlayout`; nest `Text` for runs in one paragraph; any other element inside is an inline box sized by its `width`/`height` (or the font size), moved by `verticalAlign` | |
+| `View` | `style hover active focus focusable keepFocus copyText onpress onhover ondown buttons onmove onup onwheel onlayout onresize onkey onfocus onblur ondragenter ondragover ondragleave ondrop` | `focus()`, `blur()` |
+| `Text` | `style pre onlayout`; nest `Text` for runs in one paragraph; any other element inside is an inline box sized by its `width`/`height` (or the font size), moved by `verticalAlign`. Text is made selectable by the style `selectable: true` on it or on any element above it (inherited; a `Button`, `Input`, `Overlay` and a view with `onpress` or `ondown` stop it for what they hold unless their style says `selectable: true`): drag selects, also across paragraphs, double-click a word, triple-click a paragraph, Ctrl+C copies with a line break between paragraphs, Escape or a press elsewhere ends it. `selectionColor` colours it. A box in a paragraph copies as its `copyText` (`View`, `Image`, `Icon`), else as nothing. `window.selectedText()` gives what is selected | |
 | `Button` | `style hover active focus disabled disabledStyle onpress onhover onkey onfocus onblur` | `focus()`, `blur()` |
 | `Input` | `bind:value placeholder multiline rows secure numeric maxLength disabled readonly style hover focus oninput onsubmit oncommit onselect onkey` | `focus()`, `blur()`, `select(start?, end?)`, `getSelection()` gives `{ start, end, firstRow, lastRow }` |
 | `Scroll` | `style horizontal anchor scrollbar rows onscroll onlayout` (needs a bounded height; `anchor="content"` or `"end"` keeps what is in view in the host's layout pass, see below; `scrollbar={false}` hides the overlay scrollbar, `scrollbar={{ color, activeColor, width }}` tints it; `rows` says the children are big rows, which the host keeps as painted and moves while scrolling (`List` sets it); `extent origin onscrollbar` are for content of which only a stretch is laid out) | `scrollTo(offset)`, `scrollBy(delta)` (both jump), `position()` (`{ x, y, maxX, maxY }`, reactive; `onscroll` also fires when `maxY` changes) |
 | `List` | `items rowHeight? estimatedRowHeight row={snippet(item, index)} key overscan stickToEnd style scrollbar` (virtualised; without `rowHeight` rows are measured and may differ) | `scrollToIndex(i, { align })` |
-| `Image` | `src` (path, `data:`, `http(s)`) `fit style onload onerror` | |
-| `Icon` | `svg` (markup) or `src`, `size color style`; tinted by the text colour | |
+| `Image` | `src` (path, `data:`, `http(s)`) `fit style copyText onload onerror` | |
+| `Icon` | `svg` (markup) or `src`, `size color style copyText`; tinted by the text colour | |
 | `Canvas` | `style vector ondown onmove onup onhover onwheel onlayout`; `vector` paints shapes as paths, for drawings redrawn whole | `begin(x,y,pen) lineTo end line fillRect fillCircle clear` |
 | `Presence` | `in out style`, each a transition or `[fn, params]` | |
 | `Overlay` | `side align offset crossOffset at flip shift margin matchWidth passthrough layer focusable keepFocus onoutside style` + `View` events; drawn above everything, placed against its parent's box | `focus()`, `blur()` |
@@ -69,7 +69,7 @@ These are the only keys; anything else is ignored. See `docs/styles.md` for valu
 - **Paint:** `background opacity borderWidth border{Top,Right,Bottom,Left}Width
   borderColor radius shadow cursor transition`
 - **Text:** `color fontSize fontWeight fontFamily lineHeight italic underline
-  strikethrough textAlign nowrap overflowWrap truncate maxLines uppercase verticalAlign`
+  strikethrough textAlign nowrap overflowWrap truncate maxLines uppercase verticalAlign selectable selectionColor`
 
 The values that trip people up:
 
@@ -280,7 +280,8 @@ one. `docs/testing.md` lists the steps:
 - `down`/`move`/`up` with window `x,y` (a third number is the button: `down:T:10,20,2` is a right press);
 - `drop:TARGET:/a/file,/b` and `dragover:…` for files dragged in;
 - `mouse:X,Y`, `mousedown:X,Y` and `mouseup:X,Y` (real pointer input through GPUI: hover styles and `onhover` follow,
-  a scrollbar can be dragged; `X,Y;X,Y` travels; `mouse:X,Y,0` moves with the left button held, as a drag does) and
+  a scrollbar can be dragged; `X,Y;X,Y` travels; `mouse:X,Y,0` moves with the left button held, as a drag does, which
+  selects text; a fourth number on `mousedown` is the click count, `,shift` last holds shift) and
   `wheel:X,Y:DY` (notches, negative scrolls down; `-1;-1;-1` is three in a row; `,px` last for touchpad pixels);
 - `scroll`, `wait`, `frames`.
 

@@ -34,6 +34,8 @@ pub struct App {
     pub clipboard: Rc<RefCell<String>>,
     /// The image the system clipboard held then, if any, for `clipboard.readImage()`.
     pub clipboard_image: Rc<RefCell<Option<ClipboardImage>>>,
+    /// The text selected outside fields, as copying would give it, for `window.selectedText()`.
+    pub selected_text: Rc<RefCell<String>>,
     /// The text fields in the window, which the window keeps up to date and `host.fieldState` reads.
     pub fields: Rc<RefCell<HashMap<NodeId, Field>>>,
     /// Operations applied and batches received, for the stress report.
@@ -270,6 +272,7 @@ impl App {
             tree,
             clipboard,
             clipboard_image: Rc::new(RefCell::new(None)),
+            selected_text: Rc::new(RefCell::new(String::new())),
             fields: Rc::new(RefCell::new(HashMap::new())),
             counters,
             io: Rc::new(Io::new(Some(bundle_path), allow_files, commands.clone())),
@@ -330,6 +333,10 @@ impl App {
             let read_clipboard =
                 Function::new(ctx.clone(), move || clipboard.borrow().clone()).expect("clipboard function");
             host.set("clipboardText", read_clipboard).expect("set clipboardText");
+            let selected_text = self.selected_text.clone();
+            let read_selection =
+                Function::new(ctx.clone(), move || selected_text.borrow().clone()).expect("selectedText function");
+            host.set("selectedText", read_selection).expect("set selectedText");
             let clipboard_image = self.clipboard_image.clone();
             let read_image = Function::new(ctx.clone(), move || -> Vec<String> {
                 match &*clipboard_image.borrow() {

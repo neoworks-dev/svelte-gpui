@@ -30,6 +30,7 @@ export type CloseHandler = () => boolean | void | Promise<boolean | void>;
 interface HostWindow {
   window(operation: string, argumentsJson: string): void;
   windowOptions(optionsJson: string): void;
+  selectedText(): string;
 }
 
 const host = (): HostWindow => (globalThis as any).host;
@@ -148,6 +149,15 @@ export const window = {
   },
   get fullscreen(): boolean {
     return fullscreen;
+  },
+
+  /**
+   * The text the pointer has selected, as Ctrl+C would copy it, or an empty string. A left press
+   * anywhere else ends the selection before a click on a button arrives, so a context menu reads
+   * this as it opens, on the right press, and keeps what it read.
+   */
+  selectedText(): string {
+    return host().selectedText();
   },
 
   /** Sets the title the window manager shows. */

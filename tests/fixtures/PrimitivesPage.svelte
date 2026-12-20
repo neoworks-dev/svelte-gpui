@@ -29,13 +29,13 @@
 </script>
 
 <View bind:this={view} style={{ width }} hover={{ background: "#fff" }} focusable onpress={withPress ? countPress : undefined}>
-  <Text pre style={{ fontSize: 12 }}>hello</Text>
+  <Text pre style={{ fontSize: 12, selectable: true, selectionColor: "#123" }}>hello</Text>
   {#if showButton}
     <Button {disabled} disabledStyle={{ opacity: 0.5 }} onpress={countPress} onhover={(hovered) => (loaded += hovered ? 1 : 0)}>
       <Text>press me</Text>
     </Button>
   {/if}
-  <Icon svg="<svg/>" {size} color="#abc" />
-  <Image src="cover.png" fit="cover" onload={() => (loaded += 1)} />
+  <Icon svg="<svg/>" {size} color="#abc" copyText="(icon)" />
+  <Image src="cover.png" fit="cover" copyText="(cover)" onload={() => (loaded += 1)} />
   <Overlay side="top" offset={4} at={[1, 2]} matchWidth />
 </View>

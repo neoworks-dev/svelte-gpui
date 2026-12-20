@@ -33,6 +33,7 @@ the full set of pointer events.
 | `hover`, `active`, `focus` | `Style` | State styles. `active` applies while a button is held on it. |
 | `focusable` | `boolean` | Takes keyboard focus when pressed, which lets it receive `onkey`. |
 | `keepFocus` | `boolean` | A press on it, or on anything inside it, does not move focus: the field that has it keeps it, and nothing inside takes it. See [Events](events.md#keyboard-and-focus). |
+| `copyText` | `string` | Inside a `Text`: what copying selected text that holds the view gives for it. See [Selecting text](#selecting-text). |
 | `onpress` | `(e: PointerEvent) => void` | A click: a button pressed and released on it. |
 | `onhover` | `(hovered: boolean) => void` | The pointer entered (`true`) or left (`false`). |
 | `ondown` | `(e: PointerEvent) => void` | A button went down on it. This captures the pointer: `onmove` and `onup` follow it anywhere until release. |
@@ -99,6 +100,54 @@ comes from its style's `width` and `height` in pixels, or is the font size. A
 ```
 
 A paragraph with boxes is left-aligned, and `truncate` and `maxLines` don't apply to it.
+
+### Selecting text
+
+Text cannot be selected until a style says `selectable: true`. It is a text property, so it is
+inherited like `color`: set it on the `View` around a page and every `Text` inside can be selected, as on a
+web page. Pressing and dragging selects from where the press was to the pointer, a double click selects a
+word, a triple click a paragraph (one `Text`, with its nested runs), and Ctrl+C (Cmd+C on macOS) copies
+the selection to the clipboard. After a double click, dragging grows the selection word by word, and after
+a triple click paragraph by paragraph. Shift and a press extends the selection to the pressed point. There is
+one selection in the window, and a press anywhere else, or Escape, ends it.
+
+```svelte
+<View style={{ selectable: true, selectionColor: "#3b82f64d" }}>
+  <Text>Drag across this, double-click a word, or triple-click all of it.</Text>
+  <Text>The selection runs on into this paragraph, which copies on a line of its own.</Text>
+</View>
+```
+
+The pointer is the text cursor over selectable text, unless its style sets a `cursor`. The selection is drawn
+as a highlight behind the glyphs, in `selectionColor` (a text property too, inherited), which is the colour
+a field's selection has until it is set. A style of `selectable: false` takes it away again for what is
+inside.
+
+**What stops it.** A `Button`, an `Input`, an `Overlay` and a `View` that listens for `onpress` or `ondown`
+do something with a press of their own, so what is inside them is not selectable, whatever is above them:
+a button's label is pressed, and a drag that starts on a draggable row drags it. An element like that
+can ask for it with `selectable: true` in its own style, and a link that is a pressed `View` inside a
+paragraph stays clickable.
+
+**Across paragraphs.** A drag that starts in one `Text` and ends in another selects the rest of the first,
+every selectable `Text` between them in document order, and the start of the last. Text between them that is
+not selectable is skipped, and not copied. Copying joins the paragraphs with a line break. Dragging between
+paragraphs, or past the last one, goes to the nearest in reading order: above a paragraph is its start, and
+below the last is its end.
+
+**What is copied.** The text as drawn (whitespace collapsed, `uppercase` applied). An inline box in a
+selection is drawn selected, and copies as its `copyText`, which `View`, `Image` and `Icon` take:
+`<Icon svg={star} copyText="(star)" />` copies as "(star)". A box without one copies as nothing, and the
+space around it is not doubled. When a field has focus and a selection of its own, Ctrl+C copies that.
+An app reads what is selected with `window.selectedText()`, to offer Copy in a menu of its own.
+
+**Lists.** A `List` builds only the rows near the window, so rows come and go as it scrolls. A row that is
+removed leaves the selection: what was selected of the rows that are still built stays selected, and
+copies. If the row that the selection started in, or the row the pointer is in, is removed, the whole
+selection ends. A row built later, between the two ends, is not added to the selection until it changes.
+
+A selection costs nothing while there is none. Dragging works out where the pointer is once per frame,
+like the app's own `onmove` does.
 
 ## Button
 
@@ -374,6 +423,7 @@ Each row's size is read with `onresize` on a view around it, so a row costs one 
 | `src` | `string` | A path relative to the bundle (or to `--assets`), a `data:` URL, or an `http(s)` URL. URLs are fetched on a thread and cached on disk. |
 | `fit` | `"contain"` \| `"cover"` \| `"fill"` | How the image fills its box. |
 | `style` | `Style` | Give it a size. `radius` rounds the image itself. |
+| `copyText` | `string` | Inside a `Text`: what copying selected text that holds the image gives for it. See [Selecting text](#selecting-text). |
 | `onload`, `onerror` | `() => void` | When the source has loaded or failed. |
 
 Images load only once they come within a screen of the window, and are decoded no
@@ -393,6 +443,7 @@ An SVG, tinted with one colour.
 | `size` | `number` | Width and height in pixels. The default is the font size around it. |
 | `color` | `Color` | The default is the text colour around it, so a button's `color` and `hover={{ color }}` tint its icon. |
 | `style` | `Style` | |
+| `copyText` | `string` | Inside a `Text`: what copying selected text that holds the icon gives for it. See [Selecting text](#selecting-text). |
 
 The build loads `.svg` imports as their text, so an icon set's files can be used as
 they are:

@@ -149,6 +149,8 @@ impl Style {
             "truncate" => self.truncate = value.as_bool(),
             "maxLines" => self.max_lines = value.as_u64().map(|lines| lines as usize),
             "uppercase" => self.uppercase = value.as_bool(),
+            "selectable" => self.selectable = value.as_bool(),
+            "selectionColor" => self.selection_color = colour_of(value),
             "zoom" => {
                 let Some(factor) = number(value).filter(|factor| *factor > 0.0) else {
                     return false;

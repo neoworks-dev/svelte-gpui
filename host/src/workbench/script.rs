@@ -101,10 +101,23 @@ fn pointer_argument(argument: &str) -> Result<(f32, f32, i32), String> {
 
 /// A pointer step through GPUI: `mouse:X,Y` moves, `mousedown:X,Y` and `mouseup:X,Y` press and release. A
 /// third number names a button (0 left, 1 middle, 2 right): the one pressed or released, or for a move the one
-/// held down while it happens, which is what a drag is.
+/// held down while it happens, which is what a drag is. A press can have a fourth number, how many clicks it is
+/// (`mousedown:X,Y,0,2` is the second press of a double click), and any step `,shift` last, to hold shift.
 fn pointer_event(action: &str, position: &str) -> Result<PlatformInput, String> {
-    let (x, y, button) = pointer_argument(position)?;
-    let held = position.split(',').count() == 3;
+    let (position, shift) = match position.strip_suffix(",shift") {
+        Some(rest) => (rest, true),
+        None => (position, false),
+    };
+    let modifiers = gpui::Modifiers { shift, ..Default::default() };
+    let numbers: Vec<&str> = position.split(',').collect();
+    let click_count = match numbers.get(3) {
+        Some(clicks) => {
+            clicks.trim().parse::<usize>().map_err(|_| format!("cannot read {clicks:?} as a click count"))?
+        }
+        None => 1,
+    };
+    let (x, y, button) = pointer_argument(&numbers[..numbers.len().min(3)].join(","))?;
+    let held = numbers.len() == 3;
     let button = match button {
         1 => gpui::MouseButton::Middle,
         2 => gpui::MouseButton::Right,
@@ -115,20 +128,15 @@ fn pointer_event(action: &str, position: &str) -> Result<PlatformInput, String> 
         "mousedown" => PlatformInput::MouseDown(gpui::MouseDownEvent {
             button,
             position,
-            modifiers: Default::default(),
-            click_count: 1,
+            modifiers,
+            click_count,
             first_mouse: false,
         }),
-        "mouseup" => PlatformInput::MouseUp(gpui::MouseUpEvent {
-            button,
-            position,
-            modifiers: Default::default(),
-            click_count: 1,
-        }),
+        "mouseup" => PlatformInput::MouseUp(gpui::MouseUpEvent { button, position, modifiers, click_count }),
         _ => PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position,
             pressed_button: held.then_some(button),
-            modifiers: Default::default(),
+            modifiers,
         }),
     })
 }
@@ -500,6 +508,22 @@ mod tests {
 
     fn parts(action: &str, target: &str, argument: &str) -> (String, String, String) {
         (action.to_string(), target.to_string(), argument.to_string())
+    }
+
+    #[test]
+    fn a_press_step_can_be_a_double_click_with_shift_held() {
+        let PlatformInput::MouseDown(press) = pointer_event("mousedown", "80,30,0,2,shift").unwrap() else {
+            panic!("not a press");
+        };
+        assert_eq!((press.click_count, press.modifiers.shift, press.button), (2, true, gpui::MouseButton::Left));
+        let PlatformInput::MouseDown(single) = pointer_event("mousedown", "80,30").unwrap() else {
+            panic!("not a press");
+        };
+        assert_eq!((single.click_count, single.modifiers.shift), (1, false));
+        let PlatformInput::MouseMove(drag) = pointer_event("mouse", "80,30,0").unwrap() else {
+            panic!("not a move");
+        };
+        assert_eq!(drag.pressed_button, Some(gpui::MouseButton::Left));
     }
 
     #[test]

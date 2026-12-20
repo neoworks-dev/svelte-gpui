@@ -23,6 +23,7 @@ mod rows;
 mod scaled;
 mod scrollbar;
 mod scroller;
+mod select;
 mod text;
 
 use std::cell::{Cell, RefCell};
@@ -56,6 +57,9 @@ pub use roots::ViewRoots;
 use rows::RowPlan;
 use scaled::scaled;
 use scroller::{Extent, Scroller, SharedScroller};
+pub use select::{
+    Piece, Selectable, Spot, TextSelection, Unit, changed, compare, forget, join_pieces, parts, resolve, unit_at,
+};
 pub use text::Inherited;
 use text::{DEFAULT_FONT_SIZE, DEFAULT_TEXT, collapse, text_box, transform, zoom_text};
 
@@ -72,6 +76,10 @@ pub struct Interaction {
     /// Where each measured element came out in the window.
     pub bounds: Rc<RefCell<HashMap<NodeId, Bounds<gpui::Pixels>>>>,
     pub fields: Rc<RefCell<HashMap<NodeId, Field>>>,
+    /// The paragraphs with `selectable`, as they were last drawn.
+    pub texts: RefCell<HashMap<NodeId, Selectable>>,
+    /// What is selected in them. One selection at a time, in one paragraph.
+    pub text_selection: RefCell<Option<TextSelection>>,
     /// Elements the pointer is over, for hover styles that ease instead of snapping.
     pub hovered: RefCell<HashSet<NodeId>>,
     /// Elements the primary button is held down on, for `active` styles that ease.
@@ -120,6 +128,8 @@ impl Interaction {
             anchors: RefCell::new(HashMap::new()),
             scrollers: RefCell::new(HashMap::new()),
             fields,
+            texts: RefCell::new(HashMap::new()),
+            text_selection: RefCell::new(None),
             bounds: Rc::new(RefCell::new(HashMap::new())),
             hovered: RefCell::new(HashSet::new()),
             pressed: RefCell::new(HashSet::new()),
@@ -152,6 +162,8 @@ impl Interaction {
         self.scrollers.borrow_mut().clear();
         self.bounds.borrow_mut().clear();
         self.fields.borrow_mut().clear();
+        self.texts.borrow_mut().clear();
+        *self.text_selection.borrow_mut() = None;
         self.hovered.borrow_mut().clear();
         self.pressed.borrow_mut().clear();
         self.animations.borrow_mut().clear();
@@ -495,9 +507,12 @@ impl<'a> Painter<'a> {
             self.ease_style(id, &mut computed, inherited.colour);
         }
         let style = &computed.style;
-        let inherited = inherited.under(style);
+        let inherited = select::inherit_under(inherited, style, primitive, node);
 
         let mut element = zoom_text(style::apply(div().flex(), style), style, &inherited);
+        if primitive == Primitive::Text && inherited.selectable && style.cursor.is_none() {
+            element = element.cursor_text();
+        }
         if is_view_top && !self.row_view {
             // The outer layout sized this box; it fills it, and the margins are the outer layout's.
             element = element.w_full().h_full().m_0();
@@ -526,10 +541,12 @@ impl<'a> Painter<'a> {
                 element.children(self.children(id, &inherited, row, cx))
             }
         };
-        if node.observed() || listens_for_pointer(node) || listens_for_drag(node) {
+        // A selectable text is measured too: a drag that leaves it finds the paragraph it enters by where it is.
+        let selectable = primitive == Primitive::Text && inherited.selectable;
+        if node.observed() || listens_for_pointer(node) || listens_for_drag(node) || selectable {
             element = element.child(self.measure(id));
         }
-        let drawn = self.interactive(element, id, node, primitive, &computed, eased, eases_press, cx);
+        let drawn = self.interactive(element, id, node, primitive, &computed, eased, eases_press, selectable, cx);
         let drawn = match (anchored_slots, anchoring_of(node)) {
             (Some(slots), Some(anchoring)) => self.anchored(drawn, id, anchoring, slots),
             _ => drawn,

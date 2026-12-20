@@ -64,10 +64,10 @@ describe("a primitive", () => {
       const id = run.mounted.find((op) => op[0] === CREATE_ELEMENT && op[2] === tag)![1];
       return Object.fromEntries(run.mounted.filter((op) => op[0] === SET_ATTRIBUTE && op[1] === id).map((op) => [op[2], op[3]]));
     };
-    expect(attributes("g-icon")).toEqual({ svg: "<svg/>", look: '{"size":16,"color":"#abc"}' });
-    expect(attributes("g-image")).toEqual({ src: "cover.png", fit: "cover" });
+    expect(attributes("g-icon")).toEqual({ svg: "<svg/>", copytext: "(icon)", look: '{"size":16,"color":"#abc"}' });
+    expect(attributes("g-image")).toEqual({ src: "cover.png", fit: "cover", copytext: "(cover)" });
     expect(attributes("g-overlay")).toEqual({ side: "top", offset: "4", at: "1,2", "match-width": "" });
-    expect(attributes("g-text")).toEqual({ look: '{"fontSize":12}', pre: "" });
+    expect(attributes("g-text")).toEqual({ look: '{"fontSize":12,"selectable":true,"selectionColor":"#123"}', pre: "" });
   });
 
   test("listens for the events whose props it was given, and only those", () => {

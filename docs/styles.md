@@ -161,6 +161,8 @@ setting `color` or `fontSize` on a `Button` styles its label.
 | `truncate` | `boolean` | One line, cut off with an ellipsis. |
 | `maxLines` | `number` | At most that many lines, the last cut off with an ellipsis. |
 | `verticalAlign` | `number` | For an element inside a `Text`: how far it sits above the baseline, in pixels. Negative lowers it. Not inherited. |
+| `selectable` | `boolean` | The pointer can select the text inside, as on a web page. A button, a field, an overlay and a view with `onpress` or `ondown` stop it for what they hold unless their own style sets it. See [Selecting text](primitives.md#selecting-text). |
+| `selectionColor` | `Color` | The highlight behind selected text. The default is the blue a field's selection has. |
 
 The window starts with white-ish text (`#f4f4f5`) on a dark background (`#18181b`).
 Set `background` on the root `View` to change it.

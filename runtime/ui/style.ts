@@ -171,6 +171,14 @@ export interface Style {
   maxLines?: number;
   uppercase?: boolean;
   /**
+   * Lets the pointer select the text under this element, as on a web page: drag, double-click a word,
+   * triple-click a paragraph, Ctrl+C. A button, a field, an overlay and a view that listens for `onpress`
+   * or `ondown` stop it for what is inside them unless their own style says `selectable: true`.
+   */
+  selectable?: boolean;
+  /** The highlight behind selected text. */
+  selectionColor?: Color;
+  /**
    * For an element inside a `Text`, which sits on the line's baseline: how far up it moves, in
    * pixels, as in CSS. A negative value lowers it, so a formula's depth hangs below the line.
    */

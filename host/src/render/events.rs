@@ -24,6 +24,7 @@ impl Painter<'_> {
         computed: &Computed,
         eased: bool,
         eases_press: bool,
+        selectable: bool,
         cx: &mut Context<Workbench>,
     ) -> AnyElement {
         let mut element = element.id(id as usize);
@@ -98,6 +99,9 @@ impl Painter<'_> {
         }
         if primitive == Primitive::Input {
             element = self.wire_field(element, id, cx);
+        }
+        if selectable {
+            element = self.wire_text(element, id, cx);
         }
         if primitive == Primitive::Element && self.interaction.focus.borrow().contains_key(&id) {
             // After the view's own handlers, a press that nothing took gives the view focus.

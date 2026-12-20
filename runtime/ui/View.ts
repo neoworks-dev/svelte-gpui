@@ -16,6 +16,8 @@ export interface ViewProps {
   focusable?: boolean;
   /** A press here does not take focus from the field that has it, nor give it to anything. */
   keepFocus?: boolean;
+  /** What copying selected text that holds this view gives for it, when it is inside a `Text`. */
+  copyText?: string;
   onpress?: (event: PointerEvent) => void;
   onhover?: (hovered: boolean) => void;
   /** A button went down here; `onmove` and `onup` follow wherever the pointer goes until release. */
@@ -67,6 +69,7 @@ export default definePrimitive<ViewProps, Focusable>(
       put(element, "focus", encode(props.focus));
       put(element, "focusable", flag(props.focusable));
       put(element, "keepfocus", flag(props.keepFocus));
+      put(element, "copytext", props.copyText);
       put(element, "buttons", props.buttons?.join(","));
     },
     listeners,

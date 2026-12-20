@@ -12,6 +12,8 @@ export interface IconProps {
   size?: number;
   color?: Color;
   style?: Style;
+  /** What copying selected text that holds this icon gives for it, when it is inside a `Text`. */
+  copyText?: string;
 }
 
 export default definePrimitive<IconProps, object>(
@@ -20,6 +22,7 @@ export default definePrimitive<IconProps, object>(
     attributes(props, element) {
       put(element, "svg", props.svg);
       put(element, "src", props.src);
+      put(element, "copytext", props.copyText);
       put(element, "look", encode({ size: props.size, color: props.color, ...props.style }));
     },
     listeners: [],
