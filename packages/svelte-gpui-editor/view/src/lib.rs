@@ -103,6 +103,8 @@ pub struct Editor {
     pane: String,
     /// Whether the app's keymap waits for the next key of a sequence, which it must get, not this view.
     sequence_pending: bool,
+    /// Whether a plain Tab goes to the app instead of the input layer, such as to return to a field the app draws over the text.
+    pass_tab: bool,
     /// Whether the app has a leader key sequence bound, which the input layer then leaves a bare space for.
     leader_key: bool,
     /// A row to scroll to the middle once the view has been laid out, asked for before it was.
@@ -214,6 +216,7 @@ impl Editor {
             announced_status: None,
             pane: String::new(),
             sequence_pending: false,
+            pass_tab: false,
             leader_key: false,
             pending_center: None,
             scroll_top: px(0.0),
@@ -447,6 +450,9 @@ impl Editor {
     /// Handles a key the input layer knows; returns false for the rest, which then bubble to the app.
     fn handle_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.sequence_pending {
+            return false;
+        }
+        if self.pass_tab && is_plain_tab(keystroke) {
             return false;
         }
         if self.jump.is_some() {
@@ -756,6 +762,11 @@ fn key_input(keystroke: &Keystroke) -> KeyInput {
     }
 }
 
+/// Whether a key is Tab with no modifier held.
+fn is_plain_tab(keystroke: &Keystroke) -> bool {
+    keystroke.key == "tab" && !keystroke.modifiers.modified()
+}
+
 /// The character a key types, as the key itself, so a layer sees `$` and `A` rather than
 /// Shift and `4` or `a`. Keys with Control or Alt held, white space and the named keys
 /// (`enter`, `left`) are not characters.
@@ -831,6 +842,10 @@ impl AppElement for Editor {
         }
         if name == "sequencePending" {
             self.sequence_pending = value.as_bool().unwrap_or(false);
+            return;
+        }
+        if name == "passTab" {
+            self.pass_tab = value.as_bool().unwrap_or(false);
             return;
         }
         if name == "leaderKey" {

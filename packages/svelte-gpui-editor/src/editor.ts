@@ -97,6 +97,8 @@ export interface EditorProps {
   scrollGroup?: string;
   /** Whether the app's keymap waits for the next key of a sequence, which the view then leaves alone. */
   sequencePending?: boolean;
+  /** Whether a plain Tab goes to the app instead of the editor, such as to return to a field drawn over the text. */
+  passTab?: boolean;
   /** Whether the app has a leader key bound, for which the input layer leaves a bare space. */
   leaderKey?: boolean;
   /** The pane the view is in, which the `editor-mode` event names. */
