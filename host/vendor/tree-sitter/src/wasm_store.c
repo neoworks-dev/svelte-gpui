@@ -1222,7 +1222,7 @@ const TSLanguage *ts_wasm_store_load_language(
   memcpy(&wasm_language, &memory[language_address], sizeof(LanguageInWasmMemory));
 
   bool has_supertypes =
-    wasm_language.abi_version > LANGUAGE_VERSION_WITH_RESERVED_WORDS &&
+    wasm_language.abi_version >= LANGUAGE_VERSION_WITH_RESERVED_WORDS &&
     wasm_language.supertype_count > 0;
 
   int32_t addresses[] = {
@@ -1357,13 +1357,21 @@ const TSLanguage *ts_wasm_store_load_language(
       (largest_supertype + 1) * sizeof(TSMapSlice)
     );
 
-    TSSymbol last_supertype = language->supertype_symbols[language->supertype_count - 1];
-    TSMapSlice last_slice = language->supertype_map_slices[last_supertype];
-    uint32_t supertype_map_entry_count = last_slice.index + last_slice.length;
+    // Entries are indexed by slice offsets, so their count is the greatest
+    // slice end. The greatest supertype ID need not have the greatest slice end.
+    uint32_t supertype_map_entry_count = 0;
+    for (uint32_t i = 0; i < language->supertype_count; i++) {
+      TSSymbol supertype = language->supertype_symbols[i];
+      TSMapSlice slice = language->supertype_map_slices[supertype];
+      uint32_t slice_end = slice.index + slice.length;
+      if (slice_end > supertype_map_entry_count) {
+        supertype_map_entry_count = slice_end;
+      }
+    }
 
     language->supertype_map_entries = copy(
       &memory[wasm_language.supertype_map_entries],
-      supertype_map_entry_count * sizeof(char *)
+      supertype_map_entry_count * sizeof(TSSymbol)
     );
   }
 

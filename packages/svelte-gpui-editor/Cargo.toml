@@ -9,3 +9,6 @@ resolver = "3"
 [patch.crates-io]
 xattr = { path = "../../host/vendor/xattr" }
 gpui = { path = "../../host/vendor/gpui" }
+# tree-sitter 0.25.10 with the supertype tables of ABI 15 wasm grammars loaded, which 0.26
+# fixed upstream (tree-sitter#5605); without them a query with a supertype pattern crashes.
+tree-sitter = { path = "../../host/vendor/tree-sitter" }

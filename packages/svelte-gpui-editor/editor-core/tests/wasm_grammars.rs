@@ -161,6 +161,34 @@ fn editing_a_wasm_document_keeps_its_highlights_right() {
     set_grammars(Vec::new());
 }
 
+/// tree-sitter-c-sharp 0.25.0 as Grove's `grove-csharp` extension ships it, with the upstream
+/// `locals.scm`, whose references are written as supertype patterns (`lvalue_expression/identifier`).
+fn csharp_spec() -> GrammarSpec {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/csharp");
+    let read = |name: &str| std::fs::read_to_string(directory.join(name)).unwrap();
+    GrammarSpec {
+        language: "csharp".to_string(),
+        symbol: "c_sharp".to_string(),
+        wasm: std::fs::read(directory.join("grammars/csharp.wasm")).unwrap(),
+        highlights: read("queries/highlights.scm"),
+        injections: None,
+        locals: Some(read("queries/locals.scm")),
+        extensions: vec!["cs".to_string()],
+        file_names: Vec::new(),
+    }
+}
+
+#[test]
+fn a_query_with_supertype_patterns_runs_on_a_wasm_grammar() {
+    let _lock = exclusive();
+    assert!(set_grammars(vec![csharp_spec()]).is_empty());
+    let source = "class Counter {\n    int Add(int value) {\n        var total = value + 1;\n        return total;\n    }\n}\n";
+    let state = state_named("Counter.cs", source);
+    assert!(has(&state, 0, "class", "keyword"), "{:?}", pieces(&state, 0));
+    assert!(has(&state, 3, "total", "variable"), "{:?}", pieces(&state, 3));
+    set_grammars(Vec::new());
+}
+
 #[test]
 fn a_use_of_a_local_name_is_coloured_as_its_definition() {
     let _lock = exclusive();
