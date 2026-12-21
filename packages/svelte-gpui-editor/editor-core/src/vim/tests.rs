@@ -996,7 +996,17 @@ fn a_bare_space_in_normal_mode_is_left_to_the_app_when_it_has_a_leader_key() {
     // Space is still a motion once something else has begun the command.
     check_with_leader("¦abc", "d<Space>", "bc", (0, 0));
     check_with_leader("¦abcdef", "2<Space>x", "abdef", (0, 2));
-    check_with_leader("¦abc", "v<Space>d", "c", (0, 0));
+    check_with_leader("¦abcdef", "v2<Space>d", "def", (0, 0));
+}
+
+#[test]
+fn a_bare_space_in_visual_mode_is_left_to_the_app_and_keeps_the_selection() {
+    let mut vim = Vim::new("¦abc");
+    vim.layer.set_leader_key(true);
+    vim.keys("vl");
+    assert!(vim.layer.translate(&named_key("Space"), &CONTEXT).is_empty());
+    vim.keys("d");
+    assert_eq!(vim.text(), "c");
 }
 
 #[test]

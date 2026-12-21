@@ -218,9 +218,10 @@ impl VimLayer {
         if token == "C-a" && self.keys.is_empty() {
             return vec![Command::Noop];
         }
-        if token == "space" && self.leader_key && self.mode == Mode::Normal && self.keys.is_empty() {
-            // The leader key: no commands, so the key reaches the app's keymap, which starts a leader
-            // sequence. Space still moves right after an operator or a count.
+        if token == "space" && self.leader_key && self.keys.is_empty() {
+            // The leader key, in normal and visual mode alike: no commands, so the key reaches the
+            // app's keymap, which starts a leader sequence with the selection still standing. Space
+            // still moves right after an operator or a count.
             return Vec::new();
         }
         let ours = !key.modifiers.control || CONTROL_KEYS.contains(&token.as_str());
