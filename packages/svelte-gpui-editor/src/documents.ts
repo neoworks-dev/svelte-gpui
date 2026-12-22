@@ -31,6 +31,7 @@ export interface DocumentSummary {
 export type DocumentEvent =
   | { type: "opened"; summary: DocumentSummary }
   | { type: "closed"; id: number }
+  | { type: "moved"; summary: DocumentSummary }
   | { type: "dirty"; id: number; dirty: boolean }
   | { type: "saved"; id: number }
   | { type: "edited"; id: number }
@@ -69,6 +70,11 @@ export interface DocumentHost {
    * Leaves a document with unsaved changes alone. Resolves to whether the text changed.
    */
   sync(id: number): Promise<boolean>;
+  /**
+   * Has a document follow its file to the path it was moved to, keeping its edits, cursors and
+   * history. Rejects when the file is not there, or another document has it open.
+   */
+  move(id: number, path: string): Promise<DocumentSummary>;
   /** Hears of everything that happens to documents. Returns the function that stops it. */
   onEvent(handler: (event: DocumentEvent) => void): () => void;
 }
@@ -98,6 +104,7 @@ export function gpuiDocumentHost(): DocumentHost {
       await invoke("document_reload", { id });
     },
     sync: (id) => invoke<boolean>("document_sync", { id }),
+    move: (id, path) => invoke<DocumentSummary>("document_move", { id, path }),
     onEvent: listenToDocuments,
   };
 }
@@ -107,6 +114,7 @@ function listenToDocuments(handler: (event: DocumentEvent) => void): () => void 
   const stops = [
     listen<DocumentSummary>("document-opened", (summary) => handler({ type: "opened", summary })),
     listen<{ id: number }>("document-closed", (event) => handler({ type: "closed", id: event.id })),
+    listen<DocumentSummary>("document-moved", (summary) => handler({ type: "moved", summary })),
     listen<{ id: number; dirty: boolean }>("document-dirty", (event) => handler({ type: "dirty", ...event })),
     listen<{ id: number }>("document-saved", (event) => handler({ type: "saved", id: event.id })),
     listen<{ id: number }>("document-edited", (event) => handler({ type: "edited", id: event.id })),

@@ -248,6 +248,40 @@ fn syncing_takes_the_new_text_and_keeps_the_cursor_and_history() {
 }
 
 #[test]
+fn moving_keeps_edits_and_history_and_picks_the_language_of_the_new_name() {
+    let old = file_with("move.rs", "fn one() {}\n");
+    let new = old.with_file_name("move.json");
+    let mut documents = Documents::new();
+    let id = documents.open(&old).unwrap().id;
+    let language_before = documents.get(id).unwrap().state.language_name();
+    type_text(&mut documents, id, "X");
+    std::fs::rename(&old, &new).unwrap();
+
+    assert!(documents.move_to(id, &new).unwrap());
+    let document = documents.get(id).unwrap();
+    assert_eq!(document.title(), "move.json");
+    assert_ne!(document.state.language_name(), language_before);
+    assert!(document.state.is_modified());
+    assert_eq!(documents.find_by_path(&new), Some(id));
+    documents.apply(id, &Command::Undo).unwrap();
+    assert_eq!(text_of(&documents, id), "fn one() {}\n");
+    assert!(!documents.get(id).unwrap().state.is_modified());
+}
+
+#[test]
+fn moving_onto_a_file_another_document_has_fails() {
+    let first = file_with("move-first.rs", "one\n");
+    let second = file_with("move-second.rs", "two\n");
+    let mut documents = Documents::new();
+    let id = documents.open(&first).unwrap().id;
+    documents.open(&second).unwrap();
+    assert!(documents.move_to(id, &second).is_err());
+    assert_eq!(documents.find_by_path(&first), Some(id));
+    let detached = documents.open_detached("text", &first);
+    assert!(documents.move_to(detached, &first).is_err());
+}
+
+#[test]
 fn syncing_an_unchanged_file_does_nothing() {
     let path = file_with("same.rs", "one\n");
     let mut documents = Documents::new();

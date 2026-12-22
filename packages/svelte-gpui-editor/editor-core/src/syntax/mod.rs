@@ -100,6 +100,11 @@ impl Syntax {
         if self.generation == grammar_generation() {
             return false;
         }
+        self.language_differs(buffer)
+    }
+
+    /// Whether the file is in another language than the one it is highlighted as, as after its name changed.
+    pub fn language_differs(&self, buffer: &Buffer) -> bool {
         let current = language_of(buffer).map(|language| language as *const LanguageDefinition);
         let held = self.root.as_ref().map(|layer| layer.language as *const LanguageDefinition);
         current != held

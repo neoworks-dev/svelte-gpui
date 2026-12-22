@@ -13,6 +13,7 @@ use crate::selections::{Selection, Selections};
 use crate::syntax::{HighlightSpan, Scope, Syntax};
 use crate::vim::registers::VimMemory;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 pub struct EditorState {
     pub(crate) buffer: Buffer,
@@ -134,6 +135,17 @@ impl EditorState {
     /// its file. Says whether the highlighting changed.
     pub fn refresh_syntax(&mut self) -> bool {
         if !self.syntax.language_may_have_changed(&self.buffer) {
+            return false;
+        }
+        self.syntax = Syntax::new(&mut self.buffer);
+        true
+    }
+
+    /// Follows the text's file to a new path, keeping the text, its history and whether it is
+    /// saved. Says whether the highlighting changed, since the name decides the language.
+    pub fn move_to(&mut self, path: PathBuf) -> bool {
+        self.buffer.set_path(path);
+        if !self.syntax.language_differs(&self.buffer) {
             return false;
         }
         self.syntax = Syntax::new(&mut self.buffer);

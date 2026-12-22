@@ -7,6 +7,7 @@
 //!
 //! - `document-opened`: a document was created, with its summary.
 //! - `document-closed`: `{ id }`.
+//! - `document-moved`: a document followed its file to another path, with its new summary.
 //! - `document-dirty`: `{ id, dirty }`, when the unsaved-changes state flips.
 //! - `document-saved`: `{ id }`.
 //! - `document-edited`: `{ id }`, after any command that changed the text.
@@ -36,10 +37,12 @@
 //! of any document. `document_reload { id }` reads a file's document from disk again, dropping
 //! its edits and history. `document_sync { id }` takes what another program wrote to the file as
 //! an edit that keeps the cursors and history, leaves a document with unsaved changes alone, and
-//! resolves to whether the text changed.
+//! resolves to whether the text changed. `document_move { id, path }` has a document follow its
+//! file to the path it was moved to, keeping unsaved edits, and resolves to its new summary.
 //!
 //! `grammars_register { grammars }` hands over the grammars extensions bring (see `grammars`), and
-//! `document-syntax { id }` says a document's highlighting changed because of one.
+//! `document-syntax { id }` says a document's highlighting changed because of one, or because its
+//! file was moved to a name in another language.
 //!
 //! `document_scopes { id, row, column }` lists the named scopes (functions, classes, modules)
 //! around a place, outermost first, as `{ kind, name, start, end, startCharacter }` with positions as `{ row, column }` and
@@ -73,6 +76,12 @@ pub trait DocumentObserver: Send + Sync {
     fn saved(&self, id: DocumentId, state: &EditorState);
     /// A document was closed.
     fn closed(&self, id: DocumentId);
+    /// A document's file was moved, and `state` has the new path. Unless an observer knows
+    /// better, that is the old file closing and the new one opening.
+    fn moved(&self, id: DocumentId, state: &mut EditorState) {
+        self.closed(id);
+        self.opened(id, state);
+    }
 }
 
 /// The documents behind a lock, and the way to tell the UI about them. Cheap to clone.
@@ -194,6 +203,27 @@ impl SharedDocuments {
         let selections = documents.get(id).map(selections_event);
         self.emitter.emit("document-selections", selections.unwrap_or(Value::Null));
         Ok(json!(true))
+    }
+
+    /// Follows a document's file to the path it was moved to, keeping its edits, cursors and
+    /// history, and tells the language servers and the UI.
+    pub fn move_to(&self, id: DocumentId, path: &str) -> Result<DocumentSummary, CommandError> {
+        let mut documents = self.lock();
+        let syntax_changed = documents
+            .move_to(id, Path::new(path))
+            .map_err(|error| CommandError::with_code("MoveFailed", format!("could not move to {path}: {error}")))?;
+        let Some(document) = documents.get_mut(id) else {
+            return Err(no_document(id));
+        };
+        if let Some(observer) = self.observer.get() {
+            observer.moved(id, &mut document.state);
+        }
+        let summary = document.summary();
+        self.emitter.emit("document-moved", json!(summary));
+        if syntax_changed {
+            self.emitter.emit("document-syntax", json!({ "id": id }));
+        }
+        Ok(summary)
     }
 
     /// Applies a command to a document and tells the UI about its effects: a save, a failed
@@ -331,6 +361,7 @@ impl SharedDocuments {
         let text_setter = self.clone();
         let reloader = self.clone();
         let syncer = self.clone();
+        let mover = self.clone();
         let scoper = self.clone();
         let grammarian = self.clone();
         commands
@@ -359,6 +390,11 @@ impl SharedDocuments {
             })
             .command("document_reload", move |args| reloader.reload(id_argument(&args)?))
             .command("document_sync", move |args| syncer.sync_with_disk(id_argument(&args)?))
+            .command("document_move", move |args| {
+                let id = id_argument(&args)?;
+                let path = string_argument(&args, "path")?;
+                mover.move_to(id, &path).map(|summary| json!(summary))
+            })
             .command("document_scopes", move |args| scoper.scopes(&args))
             .command("grammars_register", move |args| super::grammars::register(&grammarian, &args))
     }
@@ -568,6 +604,24 @@ mod tests {
         assert_eq!(missing.unwrap_err().code.as_deref(), Some("NoDocument"));
         let bad = documents.scopes(&json!({ "id": id }));
         assert_eq!(bad.unwrap_err().code.as_deref(), Some("InvalidArguments"));
+    }
+
+    #[test]
+    fn a_moved_document_keeps_its_edits_and_saves_to_the_new_path() {
+        let documents = SharedDocuments::new(Emitter::default());
+        let old = file_with("moved-from.rs", "one\n");
+        let new = format!("{old}.txt");
+        let id = documents.open(&old).unwrap().id;
+        documents.apply(id, &Command::InsertText { text: "X".into() }).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+
+        let summary = documents.move_to(id, &new).unwrap();
+        assert_eq!(summary.title, "moved-from.rs.txt");
+        assert!(summary.dirty);
+        documents.save(id).unwrap();
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "Xone\n");
+        assert!(!Path::new(&old).exists());
+        assert_eq!(documents.move_to(id, "/no/such/file.rs").unwrap_err().code.as_deref(), Some("MoveFailed"));
     }
 
     #[test]
