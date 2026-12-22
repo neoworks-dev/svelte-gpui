@@ -196,6 +196,23 @@ impl Documents {
         Ok(document.state.take_disk_text(&text))
     }
 
+    /// Follows a document's file to the path it was moved to, keeping unsaved edits, cursors and
+    /// history. The file has to be there already. Fails for a document that has no file, and
+    /// when another document has the new path open. Says whether the highlighting changed.
+    pub fn move_to(&mut self, id: DocumentId, path: &Path) -> io::Result<bool> {
+        let canonical = path.canonicalize()?;
+        if self.find_by_path(&canonical).is_some_and(|holder| holder != id) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "another document has this file open"));
+        }
+        let Some(document) = self.get_mut(id) else {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "this document is not open"));
+        };
+        if document.detached || document.path().is_none() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "this document has no file"));
+        }
+        Ok(document.state.move_to(canonical))
+    }
+
     /// The id of the document that has a file open, if there is one.
     pub fn find_by_path(&self, path: &Path) -> Option<DocumentId> {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());

@@ -128,6 +128,11 @@ impl Buffer {
         self.path.as_deref()
     }
 
+    /// Names the file the buffer belongs to from now on, without writing or reading it.
+    pub(crate) fn set_path(&mut self, path: PathBuf) {
+        self.path = Some(path);
+    }
+
     /// How the file ends its lines, which saving keeps.
     pub fn line_ending(&self) -> LineEnding {
         self.line_ending
