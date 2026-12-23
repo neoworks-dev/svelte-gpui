@@ -792,6 +792,7 @@ asked for only when it is expanded, so a tree can be as large as you can describ
 | `onselect`, `onactivate` | `(node) => void` | Selected by the pointer or the keys; Enter, or a second press. |
 | `onexpand`, `oncollapse` | `(node) => void` | Load a branch's children in `onexpand`. |
 | `style`, `rowStyle`, `selectedStyle` | `Style` | Give the tree a bounded height. |
+| `hoverStyle` | `Style` | The row under the pointer, unless it is selected. The default is a faint background. |
 
 `TreeRow` is `{ depth, index, branch, expanded, selected, toggle(), select() }`.
 

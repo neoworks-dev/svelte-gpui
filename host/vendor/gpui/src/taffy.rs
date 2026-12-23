@@ -238,6 +238,21 @@ impl TaffyLayoutEngine {
         size(Pixels(layout.size.width / scale_factor), Pixels(layout.size.height / scale_factor))
     }
 
+    /// Where in a device pixel a node starts, from 0 up to 1 on each axis, before rounding. Everything
+    /// in the node rounds by it, so a node laid out again elsewhere only comes out the same from
+    /// the same place in a pixel.
+    pub fn subpixel_origin(&self, id: LayoutId) -> Point<f32> {
+        let mut origin = point(0.0, 0.0);
+        let mut ancestor = Some(id.0);
+        while let Some(node) = ancestor {
+            let location = self.taffy.unrounded_layout(node).location;
+            origin.x += location.x;
+            origin.y += location.y;
+            ancestor = self.taffy.parent(node);
+        }
+        point(origin.x - origin.x.floor(), origin.y - origin.y.floor())
+    }
+
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
             return layout;
