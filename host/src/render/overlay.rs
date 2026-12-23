@@ -186,9 +186,6 @@ fn clamp_inside(start: f32, length: f32, limit: f32, margin: f32) -> f32 {
 thread_local! {
     /// Where each overlay's anchor was in the last frame, for deciding whether a press was on it.
     static ANCHORS: RefCell<HashMap<NodeId, Rect>> = RefCell::new(HashMap::new());
-    /// How many overlays are being laid out around this call, which makes an overlay inside
-    /// another one know it cannot be drawn in a layer of its own: GPUI does not nest those.
-    static DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The content of an overlay, which finds its place once layout has said how large it is.
@@ -266,7 +263,7 @@ impl IntoElement for Placed {
 
 /// The element a `g-overlay` becomes. It takes no room where it sits: its layout box is its
 /// parent's box, which is what it is anchored to. Its content is drawn later, in a layer above
-/// the window, unless it sits inside another overlay, where it is drawn in place after the content around it.
+/// the window, or above the overlay it sits in.
 pub struct Overlay {
     id: NodeId,
     placed: Option<AnyElement>,
@@ -274,10 +271,6 @@ pub struct Overlay {
     /// A fixed anchor in window coordinates, replacing the parent's box.
     at: Option<(f32, f32)>,
     layer: usize,
-}
-
-pub struct OverlayLayout {
-    nested: bool,
 }
 
 impl Overlay {
@@ -295,7 +288,7 @@ impl Overlay {
 }
 
 impl Element for Overlay {
-    type RequestLayoutState = OverlayLayout;
+    type RequestLayoutState = ();
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
@@ -312,11 +305,8 @@ impl Element for Overlay {
         _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, OverlayLayout) {
-        let nested = DEPTH.with(|depth| depth.get()) > 0;
-        DEPTH.with(|depth| depth.set(depth.get() + 1));
+    ) -> (LayoutId, ()) {
         let content = self.placed.as_mut().map(|placed| placed.request_layout(window, cx));
-        DEPTH.with(|depth| depth.set(depth.get() - 1));
         // The box of the parent, with the content free to hang out of it at the top left.
         let zero: Length = px(0.).into();
         let style = gpui::Style {
@@ -327,7 +317,7 @@ impl Element for Overlay {
             justify_content: Some(JustifyContent::FlexStart),
             ..gpui::Style::default()
         };
-        (window.request_layout(style, content, cx), OverlayLayout { nested })
+        (window.request_layout(style, content, cx), ())
     }
 
     fn prepaint(
@@ -335,9 +325,9 @@ impl Element for Overlay {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        state: &mut OverlayLayout,
+        _state: &mut (),
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) {
         let anchor = match self.at {
             Some((x, y)) => Rect { x, y, width: 0.0, height: 0.0 },
@@ -352,13 +342,7 @@ impl Element for Overlay {
             }
             anchors.insert(self.id, anchor);
         });
-        let Some(mut placed) = self.placed.take() else {
-            return;
-        };
-        if state.nested {
-            placed.prepaint(window, cx);
-            self.placed = Some(placed);
-        } else {
+        if let Some(placed) = self.placed.take() {
             window.defer_draw(placed, window.element_offset(), self.layer);
         }
     }
@@ -368,14 +352,11 @@ impl Element for Overlay {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
-        _state: &mut OverlayLayout,
+        _state: &mut (),
         _prepaint: &mut (),
-        window: &mut Window,
-        cx: &mut App,
+        _window: &mut Window,
+        _cx: &mut App,
     ) {
-        if let Some(placed) = self.placed.as_mut() {
-            placed.paint(window, cx);
-        }
     }
 }
 
@@ -538,6 +519,10 @@ impl Workbench {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "overlay_layers_test.rs"]
+mod layers;
 
 #[cfg(test)]
 mod tests {

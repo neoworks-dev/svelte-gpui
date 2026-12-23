@@ -214,8 +214,8 @@ which go through GPUI; `down`/`up` steps do not reach a scrollbar.
 - **`Overlay`** is the primitive (`g-overlay`): it is drawn above everything, takes no room where it
   sits, is never clipped by ancestors, and is placed after layout against its **parent's** box
   (`side`, `align`, `offset`), flipped and shifted to stay in the window, or at a point with
-  `at={[x, y]}`. Put it inside the element it belongs to. An overlay inside another is drawn in
-  place, so no `overflow: "hidden"` around it.
+  `at={[x, y]}`. Put it inside the element it belongs to. Overlays nest: the inner one is drawn
+  above the one it is in and is not clipped by it.
 - **`Popover`** wraps a trigger and an overlay: `<Popover bind:open>{#snippet trigger({ toggle })}…{/snippet}
   {#snippet children({ close })}…{/snippet}</Popover>`. An outside press and Escape close it; focus
   moves in and returns. A press on the trigger is not "outside".

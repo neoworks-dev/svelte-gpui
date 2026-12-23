@@ -36,7 +36,8 @@ use std::{
     any::{Any, TypeId},
     borrow::Cow,
     cell::{Cell, RefCell},
-    cmp,
+    cmp::{self, Reverse},
+    collections::BinaryHeap,
     fmt::{Debug, Display},
     hash::{Hash, Hasher},
     marker::PhantomData,
@@ -662,6 +663,16 @@ pub(crate) struct DeferredDraw {
     absolute_offset: Point<Pixels>,
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
+}
+
+/// Where a deferred draw comes among the others: by priority, and at the same priority as a walk of
+/// which was made while drawing which, so that one comes right after the draw it was made in.
+#[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
+struct DeferredOrder {
+    /// The draw's own priority, or that of a draw it was made in when that is higher.
+    priority: usize,
+    /// The indices in `deferred_draws` of the draws it was made in, outermost first, then its own.
+    path: SmallVec<[usize; 4]>,
 }
 
 /// What a relocatable view's elements asked to be told when it moves.
@@ -2108,10 +2119,7 @@ impl Window {
         #[cfg(any(feature = "inspector", debug_assertions))]
         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
 
-        let mut sorted_deferred_draws =
-            (0..self.next_frame.deferred_draws.len()).collect::<SmallVec<[_; 8]>>();
-        sorted_deferred_draws.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
-        self.prepaint_deferred_draws(&sorted_deferred_draws, cx);
+        let sorted_deferred_draws = self.prepaint_deferred_draws(cx);
 
         let mut prompt_element = None;
         let mut active_drag_element = None;
@@ -2223,41 +2231,76 @@ impl Window {
         None
     }
 
-    fn prepaint_deferred_draws(&mut self, deferred_draw_indices: &[usize], cx: &mut App) {
+    /// Prepaints the deferred draws, and those they defer in turn, and returns their indices in the
+    /// order they were prepainted, which is the order to paint them in. Hit testing follows the
+    /// order of prepaint, so the two must agree.
+    fn prepaint_deferred_draws(&mut self, cx: &mut App) -> SmallVec<[usize; 8]> {
         assert_eq!(self.element_id_stack.len(), 0);
 
-        let mut deferred_draws = mem::take(&mut self.next_frame.deferred_draws);
-        for deferred_draw_ix in deferred_draw_indices {
-            let deferred_draw = &mut deferred_draws[*deferred_draw_ix];
-            self.element_id_stack
-                .clone_from(&deferred_draw.element_id_stack);
-            self.text_style_stack
-                .clone_from(&deferred_draw.text_style_stack);
-            self.next_frame
-                .dispatch_tree
-                .set_active_node(deferred_draw.parent_node);
-
-            let prepaint_start = self.prepaint_index();
-            if let Some(element) = deferred_draw.element.as_mut() {
-                self.with_rendered_view(deferred_draw.current_view, |window| {
-                    window.with_absolute_element_offset(deferred_draw.absolute_offset, |window| {
-                        element.prepaint(window, cx)
-                    });
-                })
-            } else {
-                self.reuse_prepaint(deferred_draw.prepaint_range.clone());
-            }
-            let prepaint_end = self.prepaint_index();
-            deferred_draw.prepaint_range = prepaint_start..prepaint_end;
+        let mut waiting = BinaryHeap::new();
+        self.queue_deferred_draws(0, &DeferredOrder::default(), &mut waiting);
+        let mut order = SmallVec::new();
+        // A draw made while drawing another comes after it, so taking the lowest each time
+        // gives the final order even though the list grows along the way.
+        while let Some(Reverse(next)) = waiting.pop() {
+            let Some(&index) = next.path.last() else {
+                continue;
+            };
+            let first_nested = self.next_frame.deferred_draws.len();
+            self.prepaint_deferred_draw(index, cx);
+            self.queue_deferred_draws(first_nested, &next, &mut waiting);
+            order.push(index);
         }
-        assert_eq!(
-            self.next_frame.deferred_draws.len(),
-            0,
-            "cannot call defer_draw during deferred drawing"
-        );
-        self.next_frame.deferred_draws = deferred_draws;
         self.element_id_stack.clear();
         self.text_style_stack.clear();
+        order
+    }
+
+    /// Queues the deferred draws from `first` on, which were all made while drawing `outer`.
+    fn queue_deferred_draws(
+        &self,
+        first: usize,
+        outer: &DeferredOrder,
+        waiting: &mut BinaryHeap<Reverse<DeferredOrder>>,
+    ) {
+        for (index, deferred_draw) in self.next_frame.deferred_draws.iter().enumerate().skip(first) {
+            let mut path = outer.path.clone();
+            path.push(index);
+            let priority = outer.priority.max(deferred_draw.priority);
+            waiting.push(Reverse(DeferredOrder { priority, path }));
+        }
+    }
+
+    /// Prepaints one deferred draw. It stays at its index, so that the ranges of indices kept for
+    /// views drawn from what they recorded stay true while draws are added behind it.
+    fn prepaint_deferred_draw(&mut self, index: usize, cx: &mut App) {
+        let deferred_draw = &mut self.next_frame.deferred_draws[index];
+        self.element_id_stack
+            .clone_from(&deferred_draw.element_id_stack);
+        self.text_style_stack
+            .clone_from(&deferred_draw.text_style_stack);
+        let mut element = deferred_draw.element.take();
+        let parent_node = deferred_draw.parent_node;
+        let current_view = deferred_draw.current_view;
+        let absolute_offset = deferred_draw.absolute_offset;
+        let reused_range = deferred_draw.prepaint_range.clone();
+        self.next_frame.dispatch_tree.set_active_node(parent_node);
+
+        let prepaint_start = self.prepaint_index();
+        if let Some(element) = element.as_mut() {
+            self.with_rendered_view(current_view, |window| {
+                window.with_absolute_element_offset(absolute_offset, |window| {
+                    element.prepaint(window, cx)
+                });
+            })
+        } else {
+            self.reuse_prepaint(reused_range);
+        }
+        let prepaint_end = self.prepaint_index();
+
+        let deferred_draw = &mut self.next_frame.deferred_draws[index];
+        deferred_draw.element = element;
+        deferred_draw.prepaint_range = prepaint_start..prepaint_end;
     }
 
     fn paint_deferred_draws(&mut self, deferred_draw_indices: &[usize], cx: &mut App) {
