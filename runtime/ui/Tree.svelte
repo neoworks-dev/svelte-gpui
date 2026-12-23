@@ -54,6 +54,8 @@
     rowStyle?: Style;
     /** Laid over a selected row's style. */
     selectedStyle?: Style;
+    /** Laid over the style of the row under the pointer, unless it is selected. The default is a faint background. */
+    hoverStyle?: Style;
   }
 
   let {
@@ -74,6 +76,7 @@
     style,
     rowStyle,
     selectedStyle,
+    hoverStyle = { background: "#ffffff0d" },
   }: Props = $props();
 
   interface Entry {
@@ -224,6 +227,7 @@
       {@const open = expanded.has(entry.key)}
       <View
         style={{ ...rowLook(chosen), paddingLeft: 4 + entry.depth * indent }}
+        hover={chosen ? undefined : hoverStyle}
         onpress={(event: PointerEvent) => {
           select(index);
           if (event.clicks === 2) {
