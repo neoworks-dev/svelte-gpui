@@ -3553,6 +3553,11 @@ impl Window {
         self.layout_engine.as_ref().unwrap().unrounded_size(layout_id, scale_factor)
     }
 
+    /// Where in a device pixel `layout_id` starts (see `TaffyLayoutEngine::subpixel_origin`).
+    pub(crate) fn subpixel_layout_origin(&self, layout_id: LayoutId) -> Point<f32> {
+        self.layout_engine.as_ref().unwrap().subpixel_origin(layout_id)
+    }
+
     /// This method should be called during `prepaint`. You can use
     /// the returned [Hitbox] during `paint` or in an event handler
     /// to determine whether the inserted hitbox was the topmost.

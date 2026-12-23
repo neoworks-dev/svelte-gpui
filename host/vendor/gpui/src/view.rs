@@ -36,10 +36,10 @@ struct RelocatableState {
     /// Where the view was when it was recorded, and its size.
     origin: Point<Pixels>,
     size: Size<Pixels>,
-    /// Its height before layout rounded it to device pixels. At a fractional scale the rounded height
-    /// depends on where the view sits, so a leaf given the rounded one shifted its neighbours by a pixel
-    /// whenever a view next to it was laid out afresh; this one comes out the same anywhere.
-    layout_height: Pixels,
+    /// Its size and place before layout rounded them. A rounded height depends on where the view
+    /// sits, so a leaf given the rounded one shifted its neighbours by a pixel whenever a view next
+    /// to it was laid out afresh; this one comes out the same anywhere.
+    unrounded: UnroundedLayout,
     /// How far from `origin` it was last drawn.
     applied: Point<Pixels>,
     /// Whether the pointer was over the view when it was recorded, so what it painted may show hover.
@@ -52,6 +52,38 @@ struct RelocatableState {
     hitboxes: Vec<Hitbox>,
     operations: Vec<PaintOperation>,
     hooks: Vec<RelocationHook>,
+}
+
+/// What layout gave a view before rounding it to device pixels, which decides how everything in it is
+/// rounded.
+#[derive(Clone, Copy, Default)]
+struct UnroundedLayout {
+    size: Size<Pixels>,
+    /// Where in a device pixel it starts, from 0 up to 1 on each axis.
+    subpixel: Point<f32>,
+}
+
+impl UnroundedLayout {
+    fn of(layout_id: LayoutId, window: &Window) -> Self {
+        UnroundedLayout {
+            size: window.unrounded_layout_size(layout_id),
+            subpixel: window.subpixel_layout_origin(layout_id),
+        }
+    }
+
+    /// Whether what is in a view laid out like this comes out at the same pixels as in `other`.
+    fn rounds_like(&self, other: &Self) -> bool {
+        (self.size.width.0 - other.size.width.0).abs() < SIZE_TOLERANCE
+            && (self.size.height.0 - other.size.height.0).abs() < SIZE_TOLERANCE
+            && same_place_in_pixel(self.subpixel.x, other.subpixel.x)
+            && same_place_in_pixel(self.subpixel.y, other.subpixel.y)
+    }
+}
+
+/// Whether two places in a pixel are the same, where just under 1 is next to 0.
+fn same_place_in_pixel(first: f32, second: f32) -> bool {
+    let apart = (first - second).abs();
+    apart.min(1.0 - apart) < SIZE_TOLERANCE
 }
 
 /// What `request_layout` decided for a view, which `prepaint` carries out.
@@ -242,7 +274,7 @@ impl AnyView {
                 && !state.stale
                 && !window.refreshing
                 && !window.dirty_views.contains(&entity_id);
-            let height = if unchanged { Some(state.layout_height) } else { None };
+            let height = if unchanged { Some(state.unrounded.size.height) } else { None };
             (height, state)
         });
         if let Some(height) = kept_height {
@@ -275,16 +307,16 @@ impl AnyView {
     ) -> Option<AnyElement> {
         match layout {
             ViewLayout::Inline(mut element, accessed_entities, layout_id) => {
-                let layout_height = window.unrounded_layout_size(layout_id).height;
+                let unrounded = UnroundedLayout::of(layout_id, window);
                 let recording = window.begin_prepaint_recording();
                 element.prepaint(window, cx);
                 let recorded = window.end_prepaint_recording(recording);
-                Self::keep_recording(global_id, bounds, layout_height, recorded, accessed_entities, window);
+                Self::keep_recording(global_id, bounds, unrounded, recorded, accessed_entities, window);
                 Some(element)
             }
             ViewLayout::Leaf(layout_id) => {
-                let layout_height = window.unrounded_layout_size(layout_id).height;
-                self.prepaint_leaf(global_id, bounds, layout_height, window, cx)
+                let unrounded = UnroundedLayout::of(layout_id, window);
+                self.prepaint_leaf(global_id, bounds, unrounded, window, cx)
             }
             ViewLayout::Plain(element) => element,
         }
@@ -293,7 +325,7 @@ impl AnyView {
     fn keep_recording(
         global_id: &GlobalElementId,
         bounds: Bounds<Pixels>,
-        layout_height: Pixels,
+        unrounded: UnroundedLayout,
         recorded: crate::RecordedPrepaint,
         accessed_entities: FxHashSet<EntityId>,
         window: &mut Window,
@@ -305,7 +337,7 @@ impl AnyView {
             state.stale = false;
             state.origin = bounds.origin;
             state.size = bounds.size;
-            state.layout_height = layout_height;
+            state.unrounded = unrounded;
             state.applied = Point::default();
             state.hovered = bounds.contains(&window.mouse_position());
             state.text_style = window.text_style();
@@ -326,23 +358,21 @@ impl AnyView {
         &mut self,
         global_id: &GlobalElementId,
         bounds: Bounds<Pixels>,
-        layout_height: Pixels,
+        unrounded: UnroundedLayout,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
         let pointer = window.mouse_position();
         let fallback = window.with_element_state::<RelocatableState, _>(global_id, |state, window| {
             let mut state = state.unwrap_or_default();
-            // The height is compared before rounding: rounded, it changes with where the view sits.
-            let same_size = (state.size.width.0 - bounds.size.width.0).abs() < SIZE_TOLERANCE
-                && (state.layout_height.0 - layout_height.0).abs() < SIZE_TOLERANCE;
+            let same_layout = state.unrounded.rounds_like(&unrounded);
             // Hover is painted while recording, so a view the pointer is over, or was over when
             // it recorded, is drawn again.
             let touched = bounds.contains(&pointer) || state.hovered;
             // The text style and opacity of what the view sits in only exist while prepainting.
             let same_surroundings =
                 state.text_style == window.text_style() && state.opacity == window.element_opacity();
-            if !(state.valid && state.reusable && same_size && same_surroundings && !touched) {
+            if !(state.valid && state.reusable && same_layout && same_surroundings && !touched) {
                 return (true, state);
             }
             let delta = window.snap_to_device_pixels(bounds.origin - state.origin);
@@ -360,24 +390,33 @@ impl AnyView {
         if !fallback {
             return None;
         }
-        Some(self.prepaint_rerendered(global_id, bounds, layout_height, window, cx))
+        Some(self.prepaint_rerendered(global_id, bounds, unrounded, window, cx))
     }
 
     /// Renders the view again at the width the layout around it gave it, and records it. If that
     /// comes to another size than the layout allowed, the next frame is laid out again.
+    ///
+    /// It is laid out alone, starting at the same place in a pixel as in the layout around it. From a
+    /// whole pixel its content would round differently, and jump sideways as the pointer came and went.
     fn prepaint_rerendered(
         &mut self,
         global_id: &GlobalElementId,
         bounds: Bounds<Pixels>,
-        layout_height: Pixels,
+        unrounded: UnroundedLayout,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        let scale_factor = window.scale_factor();
+        let before = unrounded.subpixel.map(|part| Pixels(part / scale_factor));
+        let width = before.x + unrounded.size.width;
+        // How far rounding moves the view from where the wrapper starts.
+        let moved = unrounded.subpixel.map(|part| Pixels(part.round() / scale_factor));
         let (rendered, accessed_entities) = cx.detect_accessed_entities(|cx| {
             let element = (self.render)(self, window, cx);
-            let mut wrapper = div().flex().flex_col().w(bounds.size.width).child(element).into_any_element();
+            let mut wrapper =
+                div().flex().flex_col().w(width).pl(before.x).pt(before.y).child(element).into_any_element();
             let natural = wrapper.layout_as_root(
-                size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MaxContent),
+                size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
                 window,
                 cx,
             );
@@ -385,11 +424,12 @@ impl AnyView {
         });
         let (mut wrapper, natural) = rendered;
         let recording = window.begin_prepaint_recording();
-        wrapper.prepaint_at(bounds.origin, window, cx);
+        wrapper.prepaint_at(bounds.origin - moved, window, cx);
         let recorded = window.end_prepaint_recording(recording);
-        Self::keep_recording(global_id, bounds, layout_height, recorded, accessed_entities, window);
+        Self::keep_recording(global_id, bounds, unrounded, recorded, accessed_entities, window);
         // Only the height can have changed on its own: the width is the layout's to give, and was given.
-        if (natural.height.0 - bounds.size.height.0).abs() >= RELAYOUT_TOLERANCE {
+        let height = natural.height - moved.y;
+        if (height.0 - bounds.size.height.0).abs() >= RELAYOUT_TOLERANCE {
             window.with_element_state::<RelocatableState, _>(global_id, |state, _| {
                 let mut state = state.unwrap_or_default();
                 state.stale = true;
