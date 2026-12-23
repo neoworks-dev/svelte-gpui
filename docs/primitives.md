@@ -641,11 +641,12 @@ where a popover is closed.
 | `items` | `MenuItem[]` | |
 | `onselect` | `(item, index) => void` | After the item's own `onselect`. |
 | `onclose` | `() => void` | After any choice. |
-| `initial` | `number` | The item highlighted at first. The default is the first one that is not disabled. |
+| `initial` | `number` | The item highlighted at first, and scrolled to. The default is the first one that is not disabled. |
 | `autofocus` | `boolean` | On by default. |
 | `maxHeight` | `number` | Scrolls when the rows are taller than this. |
 | `width` | `number` | |
 | `style`, `itemStyle` | `Style` | |
+| `highlightStyle` | `Style` | Laid over the highlighted row, after `itemStyle`. The default highlight is a translucent white, which does not show on a light card. |
 
 A `MenuItem` is `{ label?, onselect?, icon?, shortcut?, disabled?, danger?, checked?, separator?, value? }`:
 `icon` is SVG markup, `shortcut` is text shown at the end (it does not bind the key), `checked` shows a check
