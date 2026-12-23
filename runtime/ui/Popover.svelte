@@ -130,10 +130,24 @@
     };
   });
 
-  function escape(event: KeyboardEvent): void {
-    if (open && closeOnEscape && event.key === "Escape" && !event.defaultPrevented && isTopmost(entry)) {
-      event.preventDefault();
-      close("escape");
+  /** Closes on an Escape that is for this popover and that nothing has taken, and says whether it did. */
+  function escape(event: KeyboardEvent | KeyEvent): boolean {
+    if (!open || !closeOnEscape || event.key !== "Escape" || event.defaultPrevented || !isTopmost(entry)) {
+      return false;
+    }
+    event.preventDefault();
+    close("escape");
+    return true;
+  }
+
+  /**
+   * A key from inside the popover. Escape is taken here, on its way up from the focused element, so
+   * that nothing under the popover hears it, such as the window listener that closes a dialog.
+   */
+  function key(event: KeyEvent): void {
+    onkey?.(event);
+    if (escape(event)) {
+      event.stopPropagation();
     }
   }
 
@@ -160,7 +174,7 @@
     {style}
     focusable
     onoutside={outside}
-    {onkey}
+    onkey={key}
   >
     {#if open}{@render children?.(api)}{/if}
   </Overlay>

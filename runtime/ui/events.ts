@@ -28,6 +28,8 @@ export interface KeyEvent extends Modifiers {
   key: string;
   code: string;
   repeat: boolean;
+  /** Whether a handler called `preventDefault` on the key's way up. */
+  readonly defaultPrevented: boolean;
   /** Stops the host's own handling, such as a field typing the key. */
   preventDefault(): void;
   /** Stops the key going further up, and to `window`. */

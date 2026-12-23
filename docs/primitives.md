@@ -606,7 +606,8 @@ or Escape. Focus moves into it when it opens and goes back when it closes.
 
 A press on the trigger itself does not count as outside, so the same press that closes the popover is not
 followed by one that opens it again. Escape closes only the newest open popover, so a select inside a popover
-closes first.
+closes first. With focus inside the popover, the Escape that closes it ends there: the views around it and
+`<svelte:window onkeydown>` do not hear it, so it does not also close the dialog the popover is in.
 
 ## Tooltip
 
