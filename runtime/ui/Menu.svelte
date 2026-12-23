@@ -39,9 +39,11 @@
     style?: Style;
     /** Laid over every row's own style. */
     itemStyle?: Style;
+    /** Laid over the highlighted row, after `itemStyle`. */
+    highlightStyle?: Style;
   }
 
-  let { items, onselect, onclose, initial, autofocus = true, maxHeight, width, style, itemStyle }: Props = $props();
+  let { items, onselect, onclose, initial, autofocus = true, maxHeight, width, style, itemStyle, highlightStyle }: Props = $props();
 
   const ROW = 28;
   const SEPARATOR = 9;
@@ -104,6 +106,15 @@
       scroller?.scrollTo(start);
     } else if (bottom > top + viewport) {
       scroller?.scrollTo(bottom - viewport);
+    }
+  }
+
+  /** Takes in the height of the visible part. The first one scrolls to the row highlighted at the start. */
+  function laidOut(layout: Layout): void {
+    const first = viewport === 0;
+    viewport = layout.height;
+    if (first) {
+      reveal(active);
     }
   }
 
@@ -184,7 +195,7 @@
     bind:this={scroller}
     style={maxHeight === undefined ? undefined : { maxHeight }}
     onscroll={(position: ScrollPosition) => (top = position.y)}
-    onlayout={(layout: Layout) => (viewport = layout.height)}
+    onlayout={laidOut}
   >
     {#each items as item, index}
       {#if item.separator}
@@ -206,6 +217,7 @@
             background: highlighted ? colors.highlight : "transparent",
             color: item.disabled ? "#6b6b74" : item.danger ? colors.danger : colors.text,
             ...itemStyle,
+            ...(highlighted ? highlightStyle : undefined),
           }}
           onhover={(hovered: boolean) => hovered && !item.disabled && (active = index)}
           onpress={() => choose(index)}
