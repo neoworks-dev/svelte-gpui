@@ -35,3 +35,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 xattr = { path = "vendor/xattr" }
 # GPUI 0.2.2 with its line cache keeping shaped text across wrap widths (#65).
 gpui = { path = "vendor/gpui" }
+
+[dev-dependencies]
+# Draws windows without a display, for tests of what reaches the screen and the pointer.
+gpui = { version = "0.2.2", features = ["test-support"] }

@@ -545,7 +545,7 @@ children. Other components build on it; use it directly for anything `Popover` d
 | `margin` | `number` | The least distance kept from the window's edges. The default is 4. |
 | `matchWidth` | `boolean` | At least as wide as the parent. |
 | `passthrough` | `boolean` | Lets the pointer through to what is behind it. Otherwise it blocks it. |
-| `layer` | `number` | Overlays with a higher layer are drawn over those with a lower one. |
+| `layer` | `number` | Overlays with a higher layer are drawn over those with a lower one. An overlay inside another is at least as high as the one it is in. |
 | `focusable` | `boolean` | Takes keyboard focus when pressed or when `focus()` is called. |
 | `keepFocus` | `boolean` | As on `View`: a press inside it does not move focus. For a list of suggestions under a field. |
 | `onoutside` | `(e: OutsideEvent) => void` | A button went down outside it (and outside any overlay opened from inside it). `e.anchor` says it went down on the parent. |
@@ -560,9 +560,12 @@ children. Other components build on it; use it directly for anything `Popover` d
 An overlay is placed against its **parent's** box, so put it inside the element it belongs to: an overlay that
 is a child of a `Button` is placed against that button. `Popover` and `Tooltip` wrap their trigger in a view for this.
 
-Limits: an overlay inside another is drawn in place after its content, so it is clipped by an
-`overflow: "hidden"` on the content around it. The window's size is read when the overlay is laid out; an overlay
-inside a part of the window that did not redraw is not moved when the window is resized.
+Overlays nest to any depth, such as a dropdown in a dialog. The inner one is drawn above the one it is in,
+takes the pointer before it and is not clipped by it. An overlay that comes later in the tree at the same layer
+covers both.
+
+Limits: the window's size is read when the overlay is laid out; an overlay inside a part of the window that did
+not redraw is not moved when the window is resized.
 
 ## Popover
 
