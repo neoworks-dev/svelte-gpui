@@ -166,7 +166,7 @@ The three APIs share one path:
 
 1. The app calls `host.io(op, call, args, bytes)`. `runtime/io/channel.ts` turns this
    into a promise, or into a stream of events for sockets and watches.
-2. The host's `Io` (`host/src/io/`) starts the work on a thread: `fetch.rs`,
+2. The host's `Io` (`host/io/src/`) starts the work on a thread: `fetch.rs`,
    `websocket.rs` or `files.rs`. Dialogs go to the window instead, because they need
    GPUI.
 3. The thread sends its result down a channel. The window wakes as soon as a result

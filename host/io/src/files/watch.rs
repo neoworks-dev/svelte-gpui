@@ -12,7 +12,7 @@ use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecursiveMode, Watcher};
 use serde_json::json;
 
-use crate::io::Sink;
+use crate::Sink;
 
 /// How often the watch looks at its stop flag while nothing changes.
 const STOP_CHECK: Duration = Duration::from_millis(100);

@@ -133,7 +133,7 @@ impl Commands {
     /// answers with JSON. Fails with a message, or a [`CommandError`] that also has a code.
     ///
     /// ```
-    /// # use svelte_gpui::Commands;
+    /// # use svelte_gpui_io::Commands;
     /// let commands = Commands::new().command("greet", |args| {
     ///     let name = args["name"].as_str().ok_or("greet needs a name")?;
     ///     Ok::<_, String>(serde_json::json!(format!("Hello, {name}!")))

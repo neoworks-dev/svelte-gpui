@@ -1,5 +1,5 @@
 // Files, through the host. Every call runs on a thread there and answers with a promise;
-// the access limit and the paths' rules are in host/src/io/files.rs.
+// the access limit and the paths' rules are in host/io/src/files.rs.
 //
 // A path may start with `~` for the home directory. A relative path is resolved against
 // the directory the process was started in, which an app cannot rely on; build absolute

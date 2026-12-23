@@ -381,7 +381,7 @@ Calls and events use the channel the rest of the host's input and output use, wi
 second one (see [Network and files](io.md#under-the-hood)):
 
 1. `invoke` is `host.io("invoke", call, { name, args }, bytes)`. The host looks the name
-   up in the registry (`host/src/io/commands.rs`), runs the handler on a thread, and
+   up in the registry (`host/io/src/commands.rs`), runs the handler on a thread, and
    answers through the same sink as a `fetch`: `resolve`, `resolve_bytes` or
    `reject_with_code`.
 2. `listen` is a stream, `events.listen { name }`, one per distinct name however many

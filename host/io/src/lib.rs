@@ -10,10 +10,14 @@
 //! `fetch`, `ws.*`, `fs.*`, and `invoke` and `events.*`, which reach the Rust code of the
 //! app's own crate (see [`commands`]). Operations that need GPUI itself, such as a file dialog,
 //! are queued as [`MainJob`]s for the window to run.
+//!
+//! The `network` feature, on by default, holds `fetch` and `ws.*`.
 
 pub mod commands;
+#[cfg(feature = "network")]
 mod fetch;
 mod files;
+#[cfg(feature = "network")]
 mod websocket;
 
 use std::cell::RefCell;
@@ -117,6 +121,7 @@ pub struct Io {
     receiver: RefCell<Option<UnboundedReceiver<Completion>>>,
     /// Requests the window has to run, taken by `Workbench::run_main_jobs`.
     pub main_jobs: Rc<RefCell<Vec<MainJob>>>,
+    #[cfg(feature = "network")]
     pub sockets: websocket::Sockets,
     pub files: files::Files,
     /// The app's own Rust commands, and the events they push.
@@ -133,6 +138,7 @@ impl Io {
             sink,
             receiver: RefCell::new(Some(receiver)),
             main_jobs: Rc::new(RefCell::new(Vec::new())),
+            #[cfg(feature = "network")]
             sockets: websocket::Sockets::default(),
             files: files::Files::new(bundle, allow_files),
         }
@@ -151,7 +157,9 @@ impl Io {
     /// settles `call` through the sink.
     pub fn request(&self, op: &str, call: u64, args: Value, bytes: Option<Vec<u8>>) {
         match op {
+            #[cfg(feature = "network")]
             "fetch" => fetch::fetch(&self.sink, call, args, bytes),
+            #[cfg(feature = "network")]
             op if op.starts_with("ws.") => self.sockets.request(&self.sink, op, call, args, bytes),
             op if op.starts_with("fs.") => self.files.request(&self.sink, &self.main_jobs, op, call, args, bytes),
             "invoke" | "events.listen" | "events.unlisten" => self.commands.request(&self.sink, op, call, args, bytes),
@@ -164,6 +172,7 @@ impl Drop for Io {
     /// Ends the sockets and watches the app left running. Their threads end on their own, and
     /// what they still send has no receiver to reach.
     fn drop(&mut self) {
+        #[cfg(feature = "network")]
         self.sockets.close_all();
         self.files.stop_watches();
     }

@@ -40,7 +40,7 @@ See README.md. svelte-gpui is its own project; Grove is one app that may use it.
   `rustfmt --edition 2024 --config max_width=120,use_small_heuristics=Max,skip_children=true`.
 - `bun run typecheck` runs tsc and svelte-check.
 - Network and files go through one path: `host.io(op, call, args, bytes)` from
-  `runtime/io/channel.ts` to `host/src/io/`, where each area (`fetch.rs`,
+  `runtime/io/channel.ts` to `host/io/src/`, where each area (`fetch.rs`,
   `websocket.rs`, `files.rs`) runs work on threads and answers through a `Sink`.
   Results wake the window at once (`Workbench::deliver`); never poll for them. Work
   that needs GPUI (file dialogs) is a `MainJob`, run in `workbench/io.rs`.
@@ -106,7 +106,7 @@ Area is a label, exactly one of:
 - `area:primitives` — `runtime/ui/*.ts`, `runtime/ui/*.svelte` and how `host/src/render/` draws them: layout, events, focus
 - `area:style` — `runtime/ui/style.ts` and `host/src/style/`
 - `area:runtime` — QuickJS, the DOM shim, the bridge and `protocol.json`
-- `area:io` — network and files, `runtime/io/` and `host/src/io/`
+- `area:io` — network and files, `runtime/io/` and `host/io/src/`
 - `area:window` — window control, overlays, drag and drop, the clock
 - `area:build` — bundling, hot reload, packaging, the host as a library
 - `area:testing` — `--do` steps, `scripts/shot.sh`, `tests/` and the test runner

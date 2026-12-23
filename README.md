@@ -101,7 +101,7 @@ id, version and icon live in its `package.json`. See [docs/packaging.md](docs/pa
   while the list scrolls, so only a row that changed is laid out and painted again.
   `workbench/` is the window: input, focus, the clock and what it reports back to the app.
 - **Network and files** (`fetch`, `WebSocket`, `files`) run on threads in the host
-  (`host/src/io/`), and each result reaches the app as soon as it arrives. See
+  (`host/io/src/`), and each result reaches the app as soon as it arrives. See
   [docs/io.md](docs/io.md).
 - **Your own Rust code** is called with `invoke(name, args)` and pushes events with
   `listen(name, callback)`, over the same channel: an app with its own crate registers

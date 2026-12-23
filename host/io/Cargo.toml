@@ -1,0 +1,20 @@
+# What the host does for an app off the main thread. It has no GPUI in it, so a program without a
+# window can answer the same requests, such as one that runs on another machine.
+[package]
+name = "svelte_gpui_io"
+version = "0.0.1"
+edition = "2024"
+
+[features]
+default = ["network"]
+# `fetch` and `ws.*`. Their TLS library compiles C, which a build for another machine may lack a
+# compiler for.
+network = ["dep:ureq", "dep:tungstenite", "dep:polling"]
+
+[dependencies]
+serde_json = "1"
+futures = "0.3"
+notify = "8"
+ureq = { version = "2", optional = true }
+tungstenite = { version = "0.27", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"], optional = true }
+polling = { version = "3", optional = true }

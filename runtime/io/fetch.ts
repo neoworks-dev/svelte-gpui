@@ -1,6 +1,6 @@
 // `fetch` and the classes around it: `Headers`, `Request`, `Response`, `AbortController`,
 // `AbortSignal` and `DOMException`. The host makes the request on a thread (see
-// host/src/io/fetch.rs).
+// host/io/src/fetch.rs).
 //
 // Bodies are buffered: the host reads a response to its end before the promise
 // resolves, and `Response.body` (a stream) does not exist, only the readers `text()`,

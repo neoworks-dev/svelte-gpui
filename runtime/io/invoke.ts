@@ -1,5 +1,5 @@
 // Calling the app's own Rust code. `invoke` runs a command the app's crate registered
-// (host/src/io/commands.rs) and `listen` hears the events that code pushes. Both ride the
+// (host/io/src/commands.rs) and `listen` hears the events that code pushes. Both ride the
 // same `host.io` channel as `fetch` and `files`.
 
 import { request, stream, toBuffer } from "./channel";

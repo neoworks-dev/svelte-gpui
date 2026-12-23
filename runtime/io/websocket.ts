@@ -1,4 +1,4 @@
-// `WebSocket`, backed by a thread in the host (see host/src/io/websocket.rs). The
+// `WebSocket`, backed by a thread in the host (see host/io/src/websocket.rs). The
 // socket is one open stream: the call number of `ws.open` names it, and `ws.send` and
 // `ws.close` are separate requests that carry that number.
 //

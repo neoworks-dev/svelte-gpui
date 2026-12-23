@@ -15,7 +15,6 @@ mod embedded;
 mod errors;
 mod field;
 mod images;
-mod io;
 mod launch;
 mod render;
 mod runtime;
@@ -25,6 +24,8 @@ mod tree;
 mod watch;
 mod window_control;
 mod workbench;
+
+use svelte_gpui_io as io;
 
 pub use elements::{AppElement, Elements, NativeHost};
 pub use embedded::{Embedded, Metadata};

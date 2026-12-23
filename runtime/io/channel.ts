@@ -1,6 +1,6 @@
 // The app's side of `host.io`: each call gets a number, the host runs it off the main
 // thread, and what comes back through `__io` settles the promise or reaches the
-// stream's handlers. See host/src/io/mod.rs for the other side.
+// stream's handlers. See host/io/src/lib.rs for the other side.
 
 /** What the host sent back: JSON, and bytes for binary payloads. */
 export interface Reply {

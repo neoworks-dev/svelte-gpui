@@ -5640,12 +5640,23 @@ dependencies = [
  "libc",
  "lyon",
  "notify",
- "polling",
  "rquickjs",
  "serde_json",
  "smallvec",
+ "svelte_gpui_io",
  "tiny-skia",
  "ttf-parser 0.25.1",
+ "ureq",
+]
+
+[[package]]
+name = "svelte_gpui_io"
+version = "0.0.1"
+dependencies = [
+ "futures",
+ "notify",
+ "polling",
+ "serde_json",
  "tungstenite",
  "ureq",
 ]
